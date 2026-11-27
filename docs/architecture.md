@@ -1,8 +1,8 @@
 # 🛠️ Architecture / Software Design Document
 
 **Projeto:** Reserva de Horários em Quadras de Areia
-**Versão:** 1.12.0
-**Última atualização:** 2026-11-22
+**Versão:** 1.13.0
+**Última atualização:** 2026-11-27
 
 > 🤖 **O `prd.md` responde _o quê_ o produto faz. Este responde _onde as coisas
 > moram e como se chamam_.** Detalhe de tela — rota, componente, contrato —
@@ -64,12 +64,18 @@ repassam o comando a cada app com `npm --prefix`.
   compatível com a major 12: `@nestjs/config`, `@nestjs/jwt`, `@nestjs/swagger`,
   `@nestjs/schedule`, `@nestjs/throttler`; validação com `class-validator` +
   `class-transformer`; hash de senha com `argon2`.
-- **Pagamento:** **AbacatePay** (Pix, checkout transparente), em **devMode**: a
-  cobrança Pix existe de verdade e o pagamento é simulado sob demanda pelo endpoint
-  de simulação, sem dinheiro real (RN20). ⚠️ O ID20 cita "Mercado Pago ou Stripe" —
-  a escolha da AbacatePay depende do **aceite do professor**. Ela mora atrás da
-  fronteira única `PaymentGateway` (§2.1), então trocar de provedor é escrever outro
-  adapter, não mexer em regra.
+- **Pagamento:** **Mercado Pago** (Checkout Transparente, API de **Pagamentos**
+  `POST /v1/payments`, só **Pix**), com **credenciais de teste** (`TEST-…`): a
+  cobrança Pix existe de verdade, sem dinheiro real (RN20). SDK oficial `mercadopago`
+  (Node), usado só dentro do adapter. Trocou a AbacatePay na Atividade 14, que exige
+  Mercado Pago; como o provedor mora atrás da fronteira única `PaymentGateway`
+  (§2.1), a troca foi escrever outro adapter, não mexer em regra.
+  - O Mercado Pago aceita validade de Pix **entre 30 minutos e 30 dias**: a cobrança
+    nasce com **30 min** no gateway, mas quem expira a compra é o sistema, aos
+    **15 min** (RN03). Pix pago entre os 15 e os 30 min é pagamento fora do prazo (RN18).
+  - O Mercado Pago exige `payer.email` em toda cobrança: é o e-mail que o cliente
+    informa (RN05). Com credenciais de teste, esse e-mail não pode ser o da conta
+    dona da aplicação, ou a cobrança é recusada.
 - **Frontend:** **Vue 3+** com **Vite**, **TypeScript** e **Vue Router**, gerado
   pelo `create-vue`.
 - **Padrões de código do frontend (Vue):**
@@ -185,20 +191,29 @@ repassam o comando a cada app com `npm --prefix`.
    horário ficar ocupado até cerca de um minuto além do prazo; com a API hibernada
    ninguém lê a grade, e o cron volta a rodar quando ela acorda.
 10. **Integração de pagamento (ID20, ID21, RN20).** Fronteira única:
-    - Interface `PaymentGateway` (criar cobrança Pix com validade de 15 min,
-      consultar cobrança, verificar aviso) no módulo `payments/`. Duas
-      implementações: `AbacatePayGateway` e `FakePaymentGateway` (provedor local).
-      A escolha é feita por configuração: **sem `ABACATEPAY_API_KEY` definida,
-      entra o fake** — é o que roda em testes e no CI.
+    - Interface `PaymentGateway` (criar cobrança Pix, consultar pagamento) no
+      módulo `payments/`. Duas implementações: `MercadoPagoGateway` e
+      `FakePaymentGateway` (provedor local). A escolha é feita por configuração:
+      **sem `PAGAMENTO_ACCESS_TOKEN` definida, entra o fake** — é o que roda em
+      testes e no CI. Nos testes de módulo, o provider `PaymentGateway` é trocado
+      por um dublê que devolve o status que o teste quer.
+    - **Chave de idempotência na cobrança:** o registro `Payment` é gravado
+      **antes** de chamar o gateway, e o `id` dele vai como `X-Idempotency-Key`
+      (`requestOptions.idempotencyKey`). Se a chamada falhar sem resposta, a nova
+      tentativa reaproveita o mesmo `Payment` — a mesma chave —, e o gateway
+      devolve a cobrança já criada em vez de criar outra. O `external_reference`
+      leva o `id` da `Purchase`.
     - O **pedido é criado no servidor**: o valor é a soma dos preços gravados nas
       reservas (RN10), nunca um valor vindo do cliente.
-    - **Webhook** em rota pública dedicada, com a verificação **antes de qualquer
-      mudança de estado**: (1) o `webhookSecret` da query é comparado ao
-      `ABACATEPAY_WEBHOOK_SECRET` — autentica a origem; (2) a assinatura HMAC do
-      header `X-Webhook-Signature` é verificada sobre o **corpo cru**
-      (`NestFactory.create(..., { rawBody: true })`) — garante a integridade.
-      Falhou qualquer um, responde 401 e nada muda. O fake passa pelo mesmo
-      verificador, com segredo próprio.
+    - **Webhook** em rota pública dedicada (`@Public()`), com a verificação
+      **antes de qualquer mudança de estado**: a assinatura do cabeçalho
+      `x-signature` (`ts` e `v1`) é conferida pelo `WebhookSignatureValidator` do
+      SDK — HMAC-SHA256 do manifesto `id:[data.id];request-id:[x-request-id];ts:[ts];`
+      com `PAGAMENTO_WEBHOOK_SECRET`, `data.id` lido da **query string**, comparação
+      em tempo constante e tolerância de `ts`. Falhou, responde 401 e nada muda. A
+      notificação não traz status: passada a assinatura, a API **consulta o
+      pagamento** no gateway e usa a resposta dele (`status`, valor,
+      `external_reference`) como verdade.
     - **Conferência sob demanda (botão Conferir pagamento, US03).** Rota pública
       que recebe só a compra e faz a API consultar o provedor
       (`PaymentGateway`, consultar cobrança) com a própria chave, do lado do
@@ -215,7 +230,7 @@ repassam o comando a cada app com `npm --prefix`.
     obrigatória derruba a API na subida, não no meio de uma requisição. Nenhum
     `process.env` fora do módulo de configuração e do `prisma.config.ts`. Variáveis,
     só pelo **nome**: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `JWT_SECRET`,
-    `JWT_EXPIRES_IN`, `ABACATEPAY_API_KEY`, `ABACATEPAY_WEBHOOK_SECRET`,
+    `JWT_EXPIRES_IN`, `PAGAMENTO_ACCESS_TOKEN`, `PAGAMENTO_WEBHOOK_SECRET`,
     `CORS_ORIGIN`, `PORT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`. `JWT_EXPIRES_IN` é a
     validade do token em segundos (inteiro positivo), com padrão `28800` (8 h) quando
     ausente. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
@@ -302,7 +317,7 @@ tudo daquele domínio junto. É essa pasta que o Mapa de Domínios (§6) aponta.
     │   │   ├── blocks/            # bloqueios de horário
     │   │   ├── slots/             # grade pública (horários calculados)
     │   │   ├── purchases/         # compra, reservas, pré-reserva, cancelamento e expiração
-    │   │   └── payments/          # PaymentGateway, adapters (AbacatePay e fake) e webhook
+    │   │   └── payments/          # PaymentGateway, adapters (Mercado Pago e fake) e webhook
     │   └── test/                  # *.e2e-spec.ts
     └── web/               # Vue 3 + Vite + Tailwind 4
         ├── src/
@@ -382,13 +397,13 @@ pastas. Não é página, componente nem service: é o callback de sessão expira
 | Agenda | `ScheduleRule` | `id`, `courtId`, `weekday` (0–6), `startHour`, `endHour`, `priceCents` |
 | Horário | `Slot` — **valor calculado, sem tabela** | `courtId`, `startsAt`, `endsAt` (sempre 1 h, hora cheia — RN23), `priceCents`, `status` derivado |
 | Bloqueio | `Block` | `id`, `courtId`, `startsAt`, `reason`, `createdById` |
-| Compra (o **pedido** do ID20) | `Purchase` | `id`, `customerName`, `customerPhone`, `status`, `totalCents`, `cancelCodeHash`, `holdExpiresAt`, `createdAt` |
+| Compra (o **pedido** do ID20) | `Purchase` | `id`, `customerEmail`, `customerPhone`, `status`, `totalCents`, `cancelCodeHash`, `holdExpiresAt`, `createdAt` |
 | Pré-reserva / Reserva pendente / Reserva | `Reservation`, com `status` `HELD` / `PENDING` / `CONFIRMED` / `EXPIRED` / `CANCELLED` | `id`, `purchaseId`, `courtId`, `startsAt`, `priceCents`, `status`, `cancelledById`, `cancelReason`, `cancelledAt` |
-| Pagamento | `Payment` | `id`, `purchaseId`, `provider`, `providerChargeId` (único), `amountCents`, `status`, `expiresAt`, `paidAt`, `isLate` |
+| Pagamento | `Payment` | `id` (é a chave de idempotência da cobrança), `purchaseId`, `provider`, `providerChargeId` (único), `amountCents`, `status` (`CREATED` → `PENDING` nesta entrega; aprovação e recusa chegam com a US03), `pixQrCode`, `pixQrCodeBase64`, `expiresAt` (a validade **do sistema**, 15 min — RN03), `paidAt`, `isLate` |
 | Pagamento fora do prazo | `Payment.isLate` + reservas que não voltaram a `CONFIRMED` | marcado quando o aviso chega com a compra já expirada (RN18) |
 | Aviso de pagamento | `PaymentEvent` | `id`, `paymentId`, `providerEventId` (único), `type`, `payload`, `receivedAt` |
 | Código de cancelamento | `Purchase.cancelCodeHash` | só o hash; o código em claro aparece uma vez na tela e nunca é gravado |
-| Cliente | **sem entidade** — `Purchase.customerName` e `Purchase.customerPhone` | não há conta de cliente (RN05) |
+| Cliente | **sem entidade** — `Purchase.customerEmail` e `Purchase.customerPhone` | não há conta de cliente (RN05) |
 | Administrador / Operador (usuário do painel) | `AdminUser` | `id`, `email` (único, guardado sem espaços nas pontas e em minúsculas), `passwordHash`, `role` (`ADMIN` \| `OPERATOR`) |
 
 Nomes de status em inglês e maiúsculas; a tradução para a tela (`HELD` → "em
@@ -443,7 +458,7 @@ erDiagram
     }
     Purchase {
         uuid id PK
-        string customerName
+        string customerEmail
         string customerPhone
         string status
         int totalCents
@@ -469,6 +484,8 @@ erDiagram
         string providerChargeId UK
         int amountCents
         string status
+        string pixQrCode
+        string pixQrCodeBase64
         timestamptz expiresAt
         timestamptz paidAt
         boolean isLate
@@ -496,7 +513,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 - `Block (courtId, startsAt)` único — um horário tem no máximo um bloqueio.
 - `Payment.purchaseId` único — uma compra tem no máximo um pagamento (um único
   Pix por compra, RN22).
-- `Purchase` sem `customerName` e `customerPhone` enquanto está só na pré-reserva;
+- `Purchase` sem `customerEmail` e `customerPhone` enquanto está só na pré-reserva;
   eles chegam quando o cliente confirma os dados (US02).
 - `Payment` e `PaymentEvent` nunca são apagados; `Reservation` cancelada ou expirada
   continua na tabela (rastro de dinheiro).
@@ -548,6 +565,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | 2026-11-22 | 1.6.0 (branch da US01) | Fechamento da US01 (#2): exceção do param validado no service com 404 (§2.1, item 2) e linha da grade pública no Mapa de Domínios (§6) |
 | 2026-11-22 | 1.11.0 | Merge da branch da US01 (#2) na da US06 (#7): reúne o fechamento da US01 (1.6.0 da branch da US01: exceção do 404 no service e linha da grade no §6) com a 1.6.0–1.10.0 da US06 |
 | 2026-11-22 | 1.12.0 | Fechamento da US07 (#8): domínio `arena/` e as escritas de quadra em `courts/` (param `:id` validado por DTO) na linha nova do Mapa de Domínios (§6) |
+| 2026-11-27 | 1.13.0 | Spec da US02 (#3): provedor trocado de AbacatePay para **Mercado Pago** (Checkout Transparente, só Pix, credenciais de teste) por exigência da Atividade 14; cobrança com chave de idempotência = `Payment.id`; Pix com 30 min no gateway e 15 min no sistema; webhook pela assinatura `x-signature` do Mercado Pago; variáveis `PAGAMENTO_*`; `Purchase.customerName` vira `customerEmail` (RN05) e `Payment` guarda o QR do Pix |
 
 ---
 
