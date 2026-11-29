@@ -1,4 +1,4 @@
-import { INestApplication } from '@nestjs/common';
+import { BadGatewayException, INestApplication, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -6,11 +6,15 @@ import { AppModule } from '../src/app.module.js';
 import { CLOCK } from '../src/common/clock.js';
 import type { Clock } from '../src/common/clock.js';
 import { PAYMENT_GATEWAY } from '../src/payments/payment-gateway.js';
-import type { PaymentGateway } from '../src/payments/payment-gateway.js';
+import type {
+  PaymentGateway,
+  ProviderPayment,
+} from '../src/payments/payment-gateway.js';
 import { signWebhook } from '../src/payments/webhook-signature.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { resetDatabase } from './helpers/db.js';
 import { withoutTimestamp } from './helpers/error-body.js';
+import { hashCancelCode } from '../src/purchases/cancel-code.js';
 
 const NOW = new Date('2030-06-02T09:00:00.000Z');
 // O `ts` do x-signature é em segundos.
@@ -19,6 +23,10 @@ const TS = NOW.getTime() / 1000;
 const SECRET = 'segredo-de-teste-e2e';
 const CHARGE_ID = '123456';
 const REQUEST_ID = 'req-e2e-1';
+// 2030-06-02 é um domingo; 8h e 9h em São Paulo (UTC-3).
+const SUNDAY = '2030-06-02';
+const SUNDAY_8AM = '2030-06-02T11:00:00.000Z';
+const SUNDAY_9AM = '2030-06-02T12:00:00.000Z';
 
 function signed(
   overrides: Partial<Parameters<typeof signWebhook>[0]> = {},
@@ -32,7 +40,7 @@ function signed(
   });
 }
 
-// O corpo que o Mercado Pago manda: só o `id` dele é usado (a partir da Tarefa 4).
+// O corpo que o Mercado Pago manda: só o `id` dele é usado, como `providerEventId`.
 function body(type: string) {
   return {
     id: 98765,
@@ -48,12 +56,16 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
   let prisma: PrismaService;
   const clock: Clock = { now: () => NOW };
   const getPayment = vi.fn<PaymentGateway['getPayment']>();
+  const createPixCharge = vi.fn<PaymentGateway['createPixCharge']>();
   const gateway: PaymentGateway = {
     provider: 'duble',
-    createPixCharge: vi.fn(),
+    createPixCharge,
     getPayment,
   };
   let purchaseId: string;
+  let courtId: string;
+  // O motivo da não confirmação vai para o log (CA3): o `logger.warn` do serviço.
+  const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -68,41 +80,82 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
   });
 
   afterAll(async () => {
+    warn.mockRestore();
     await app?.close();
   });
 
   beforeEach(async () => {
+    warn.mockClear();
     getPayment.mockReset();
+    createPixCharge.mockReset();
     await resetDatabase(prisma);
-    purchaseId = (
-      await prisma.purchase.create({
-        data: {
-          customerEmail: 'cliente@example.com',
-          customerPhone: '11999990000',
-          status: 'PENDING',
-          totalCents: 8000,
-          holdExpiresAt: new Date('2030-06-02T09:03:00.000Z'),
-          payment: {
-            create: {
-              provider: 'duble',
-              providerChargeId: CHARGE_ID,
-              amountCents: 8000,
-              status: 'PENDING',
-              pixQrCode: 'copia-e-cola',
-              pixQrCodeBase64: 'qr',
-              expiresAt: new Date('2030-06-02T09:15:00.000Z'),
-            },
-          },
-        },
+    const arena = await prisma.arena.create({
+      data: { name: 'Arena de Teste', address: 'Rua de Teste, 1' },
+    });
+    courtId = (
+      await prisma.court.create({
+        data: { name: 'Quadra 1', arenaId: arena.id },
       })
     ).id;
+    await prisma.scheduleRule.create({
+      data: {
+        courtId,
+        weekday: 0,
+        startHour: 8,
+        endHour: 10,
+        priceCents: 8000,
+      },
+    });
+    // A compra PENDING sai do próprio fluxo: pré-reserva de dois horários e checkout.
+    const held = await request(app.getHttpServer())
+      .post('/purchases')
+      .send({
+        slots: [
+          { courtId, startsAt: SUNDAY_8AM },
+          { courtId, startsAt: SUNDAY_9AM },
+        ],
+      })
+      .expect(201);
+    purchaseId = (held.body as { data: { id: string } }).data.id;
+    createPixCharge.mockResolvedValue({
+      providerChargeId: CHARGE_ID,
+      pixQrCode: 'copia-e-cola',
+      pixQrCodeBase64: 'qr',
+    });
+    await request(app.getHttpServer())
+      .post(`/purchases/${purchaseId}/checkout`)
+      .send({ email: 'maria.silva@exemplo.com', phone: '11988887777' })
+      .expect(201);
   });
 
   function snapshot() {
     return prisma.purchase.findUniqueOrThrow({
       where: { id: purchaseId },
-      include: { payment: { include: { events: true } } },
+      include: {
+        reservations: { orderBy: { startsAt: 'asc' } },
+        payment: { include: { events: true } },
+      },
     });
+  }
+
+  /** O aviso autêntico de tipo `payment` da cobrança, como o Mercado Pago manda. */
+  function notify(dataId = CHARGE_ID) {
+    return request(app.getHttpServer())
+      .post(`/webhooks/mercadopago?data.id=${dataId}&type=payment`)
+      .set('x-signature', signed({ dataId }))
+      .set('x-request-id', REQUEST_ID)
+      .send({ ...body('payment'), data: { id: dataId } });
+  }
+
+  /** O que o provedor responde quando o Pix da compra caiu. */
+  function approved(overrides: Partial<ProviderPayment> = {}): ProviderPayment {
+    return {
+      id: CHARGE_ID,
+      status: 'approved',
+      externalReference: purchaseId,
+      amountCents: 16000,
+      ...overrides,
+    };
   }
 
   describe('CA2: aviso sem assinatura válida', () => {
@@ -167,6 +220,192 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
 
     expect(response.body).toEqual({ data: null });
     expect(getPayment).not.toHaveBeenCalled();
+    expect(await snapshot()).toEqual(before);
+    expect(await prisma.paymentEvent.count()).toBe(0);
+  });
+  describe('CA1: aviso de pagamento aprovado', () => {
+    it('confirma a compra, as reservas e o pagamento, registra o aviso e a grade mostra Reservado', async () => {
+      getPayment.mockResolvedValue(approved());
+
+      const response = await notify().expect(200);
+
+      expect(response.body).toEqual({ data: null });
+      expect(getPayment).toHaveBeenCalledExactlyOnceWith(CHARGE_ID);
+      const purchase = await snapshot();
+      expect(purchase.status).toBe('CONFIRMED');
+      expect(purchase.reservations.map((r) => r.status)).toEqual([
+        'CONFIRMED',
+        'CONFIRMED',
+      ]);
+      expect(purchase.payment).toMatchObject({
+        status: 'APPROVED',
+        paidAt: NOW,
+      });
+      expect(purchase.cancelCodePending).toMatch(
+        /^[A-HJ-NP-Z2-9]{5}(-[A-HJ-NP-Z2-9]{5}){5}$/,
+      );
+      expect(purchase.cancelCodeHash).toBe(
+        hashCancelCode(purchase.cancelCodePending ?? ''),
+      );
+      expect(purchase.payment?.events).toEqual([
+        expect.objectContaining({
+          providerEventId: '98765',
+          type: 'payment',
+          payload: { ...body('payment'), data: { id: CHARGE_ID } },
+          receivedAt: expect.any(Date) as Date,
+        }),
+      ]);
+
+      const grid = await request(app.getHttpServer())
+        .get(`/courts/${courtId}/slots`)
+        .query({ date: SUNDAY })
+        .expect(200);
+      const slots = (
+        grid.body as {
+          data: {
+            slots: { startsAt: string; status: string; reservedBy?: string }[];
+          };
+        }
+      ).data.slots;
+      for (const startsAt of [SUNDAY_8AM, SUNDAY_9AM]) {
+        expect(slots.find((slot) => slot.startsAt === startsAt)).toMatchObject({
+          status: 'RESERVED',
+          reservedBy: 'maria.silva',
+        });
+      }
+    });
+  });
+
+  describe('CA3: aviso autêntico que não confirma', () => {
+    it.each([
+      {
+        caso: 'pendente',
+        answer: () => approved({ status: 'pending' }),
+        motivo: 'pagamento com status pending',
+      },
+      {
+        caso: 'recusado',
+        answer: () => approved({ status: 'rejected' }),
+        motivo: 'pagamento com status rejected',
+      },
+      {
+        caso: 'cancelado',
+        answer: () => approved({ status: 'cancelled' }),
+        motivo: 'pagamento com status cancelled',
+      },
+      {
+        caso: 'pagamento que não existe',
+        answer: () => null,
+        motivo: 'o provedor não encontrou o pagamento',
+      },
+      {
+        caso: 'valor diferente',
+        answer: () => approved({ amountCents: 15999 }),
+        motivo: 'valor diferente do gravado',
+      },
+      {
+        caso: 'external_reference de outra compra',
+        answer: () =>
+          approved({
+            externalReference: '00000000-0000-4000-8000-000000000000',
+          }),
+        motivo: 'external_reference de outra compra',
+      },
+      {
+        caso: 'id do pagamento diferente da cobrança',
+        answer: () => approved({ id: '654321' }),
+        motivo: 'id do pagamento diferente da cobrança',
+      },
+    ])(
+      '$caso → 200, compra e pagamento iguais, aviso registrado, motivo no log',
+      async ({ answer, motivo }) => {
+        getPayment.mockResolvedValue(answer());
+        const before = await snapshot();
+
+        const response = await notify().expect(200);
+
+        expect(response.body).toEqual({ data: null });
+        const after = await snapshot();
+        // Antes não havia aviso registrado: fora o aviso, nada mudou.
+        expect({ ...after, payment: { ...after.payment, events: [] } }).toEqual(
+          before,
+        );
+        expect(after.payment?.events.map((e) => e.providerEventId)).toEqual([
+          '98765',
+        ]);
+        expect(warn).toHaveBeenCalledExactlyOnceWith(
+          `Aviso 98765 não confirmou a compra ${purchaseId}: ${motivo}.`,
+        );
+      },
+    );
+
+    // TODO #5: pagamento aprovado de compra já EXPIRED é a RN18; aqui não confirma.
+    it.each(['EXPIRED', 'CANCELLED'] as const)(
+      'aprovado para compra %s → 200, compra, reservas e pagamento iguais, motivo no log',
+      async (status) => {
+        await prisma.purchase.update({
+          where: { id: purchaseId },
+          data: {
+            status,
+            reservations: { updateMany: { where: {}, data: { status } } },
+          },
+        });
+        getPayment.mockResolvedValue(approved());
+        const before = await snapshot();
+
+        await notify().expect(200);
+
+        const after = await snapshot();
+        expect({ ...after, payment: { ...after.payment, events: [] } }).toEqual(
+          before,
+        );
+        expect(warn).toHaveBeenCalledExactlyOnceWith(
+          `Aviso 98765 não confirmou a compra ${purchaseId}: compra não está PENDING.`,
+        );
+      },
+    );
+
+    it('cobrança desconhecida → 200 sem consultar o provedor, sem mudar nada, motivo no log', async () => {
+      const before = await snapshot();
+
+      await notify('999999').expect(200);
+
+      expect(getPayment).not.toHaveBeenCalled();
+      expect(await snapshot()).toEqual(before);
+      expect(await prisma.paymentEvent.count()).toBe(0);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        'Aviso de cobrança desconhecida 999999: ignorado.',
+      );
+    });
+
+    it('aviso sem id no corpo → 200 sem consultar o provedor, sem mudar nada, motivo no log', async () => {
+      const before = await snapshot();
+
+      await request(app.getHttpServer())
+        .post(`/webhooks/mercadopago?data.id=${CHARGE_ID}&type=payment`)
+        .set('x-signature', signed())
+        .set('x-request-id', REQUEST_ID)
+        .send({ ...body('payment'), id: undefined })
+        .expect(200);
+
+      expect(getPayment).not.toHaveBeenCalled();
+      expect(await snapshot()).toEqual(before);
+      expect(await prisma.paymentEvent.count()).toBe(0);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        `Aviso da cobrança ${CHARGE_ID} sem id: ignorado.`,
+      );
+    });
+  });
+
+  it('CA5: provedor falhando → 502, nada muda e nenhum aviso registrado', async () => {
+    getPayment.mockRejectedValue(
+      new BadGatewayException('Não foi possível consultar o pagamento.'),
+    );
+    const before = await snapshot();
+
+    const response = await notify().expect(502);
+
+    expect(response.body).toMatchObject({ statusCode: 502 });
     expect(await snapshot()).toEqual(before);
     expect(await prisma.paymentEvent.count()).toBe(0);
   });

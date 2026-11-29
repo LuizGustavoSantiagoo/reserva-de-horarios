@@ -2,15 +2,22 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client.js';
 import type { ReservationStatus } from '../../generated/prisma/enums.js';
 import { BlocksService } from '../blocks/blocks.service.js';
 import { CLOCK } from '../common/clock.js';
 import type { Clock } from '../common/clock.js';
 import { CourtsService } from '../courts/courts.service.js';
 import { PaymentsService } from '../payments/payments.service.js';
-import type { StoredPix } from '../payments/payments.service.js';
+import type {
+  ChargedPayment,
+  StoredPix,
+} from '../payments/payments.service.js';
+import type { ProviderPayment } from '../payments/payment-gateway.js';
+import type { WebhookToVerify } from '../payments/webhook-signature.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SchedulesService } from '../schedules/schedules.service.js';
 import {
@@ -19,6 +26,7 @@ import {
   saoPauloHourToInstant,
   weekdayOf,
 } from '../slots/sao-paulo-time.js';
+import { generateCancelCode, hashCancelCode } from './cancel-code.js';
 import type { CheckoutDto } from './dto/checkout.dto.js';
 import type { SlotRefDto } from './dto/create-purchase.dto.js';
 import type { PixDto } from './dto/pix.dto.js';
@@ -69,8 +77,39 @@ export interface ActiveReservation {
   customerEmail: string | null;
 }
 
+/** O aviso do Mercado Pago como chegou: cabeçalhos, query e corpo crus. */
+export interface PaymentNotice extends Pick<
+  WebhookToVerify,
+  'xSignature' | 'xRequestId' | 'dataId'
+> {
+  type: string | undefined;
+  body: Record<string, unknown>;
+}
+
+/**
+ * Por que a resposta do provedor não confirma a compra (CA3), ou `null` se
+ * confirma: aprovado, da compra, da cobrança e do valor gravados.
+ */
+function notConfirmedReason(
+  payment: ChargedPayment,
+  provided: ProviderPayment | null,
+): string | null {
+  if (!provided) return 'o provedor não encontrou o pagamento';
+  if (provided.status !== 'approved')
+    return `pagamento com status ${provided.status}`;
+  if (provided.externalReference !== payment.purchaseId)
+    return 'external_reference de outra compra';
+  if (provided.id !== payment.providerChargeId)
+    return 'id do pagamento diferente da cobrança';
+  if (provided.amountCents !== payment.amountCents)
+    return 'valor diferente do gravado';
+  return null;
+}
+
 @Injectable()
 export class PurchasesService {
+  private readonly logger = new Logger(PurchasesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly courts: CourtsService,
@@ -228,9 +267,87 @@ export class PurchasesService {
     });
     // TODO #5: um pagamento tardio do Pix da compra vencida no CA21 é a RN18.
     if (!outcome) throw new ConflictException(HOLD_EXPIRED);
-    // TODO #4: a confirmação do pagamento (webhook e Conferir pagamento) leva a compra de PENDING a CONFIRMED.
 
     return { pix: this.toPix(id, outcome.stored), created: outcome.created };
+  }
+
+  /**
+   * O aviso de pagamento (US03), na ordem do plano: assinatura (401) antes de
+   * tudo; tipo diferente de `payment` e cobrança não gravada → nada; consulta ao
+   * provedor (502 se falhar, sem registrar); e numa transação o registro do
+   * aviso e, se o provedor confirma, a confirmação da compra (CA1, CA3, CA5).
+   */
+  async processPaymentNotice({
+    type,
+    body,
+    ...signature
+  }: PaymentNotice): Promise<void> {
+    this.payments.verifyWebhook(signature);
+    if (type !== 'payment') return;
+    const chargeId = signature.dataId as string; // a assinatura passou, então veio
+    const eventId = body.id;
+    if (typeof eventId !== 'string' && typeof eventId !== 'number') {
+      this.logger.warn(`Aviso da cobrança ${chargeId} sem id: ignorado.`);
+      return;
+    }
+
+    const payment = await this.payments.findByProviderCharge(
+      this.prisma,
+      chargeId,
+    );
+    if (!payment) {
+      this.logger.warn(`Aviso de cobrança desconhecida ${chargeId}: ignorado.`);
+      return;
+    }
+    const provided = await this.payments.fetchPayment(chargeId);
+    const reason = notConfirmedReason(payment, provided);
+
+    const confirmed = await this.prisma.$transaction(async (tx) => {
+      await this.payments.recordEvent(tx, payment.id, {
+        providerEventId: String(eventId),
+        type,
+        payload: body as Prisma.InputJsonValue,
+      });
+      return reason === null
+        ? this.confirmPaid(tx, payment.purchaseId, this.clock.now())
+        : false;
+    });
+    if (!confirmed) {
+      this.logger.warn(
+        `Aviso ${eventId} não confirmou a compra ${payment.purchaseId}: ${reason ?? 'compra não está PENDING'}.`,
+      );
+    }
+  }
+
+  /**
+   * Confirmar a compra (US03), o método único do aviso e do botão: compra e
+   * reservas de `PENDING` a `CONFIRMED`, `Payment` `APPROVED` com `paidAt` e o
+   * código de cancelamento, em hash e na cópia temporária. Só grava se a compra
+   * ainda está `PENDING`; devolve se gravou.
+   */
+  async confirmPaid(
+    tx: Prisma.TransactionClient,
+    purchaseId: string,
+    paidAt: Date,
+  ): Promise<boolean> {
+    const cancelCode = generateCancelCode();
+    // Compra antes das reservas: a mesma ordem de travas do checkout e da expiração.
+    const { count } = await tx.purchase.updateMany({
+      where: { id: purchaseId, status: 'PENDING' },
+      data: {
+        status: 'CONFIRMED',
+        cancelCodeHash: hashCancelCode(cancelCode),
+        cancelCodePending: cancelCode,
+      },
+    });
+    // TODO #5: pagamento aprovado de compra já EXPIRED é a RN18; aqui não confirma.
+    if (count === 0) return false;
+    await tx.reservation.updateMany({
+      where: { purchaseId, status: 'PENDING' },
+      data: { status: 'CONFIRMED' },
+    });
+    await this.payments.markApproved(tx, purchaseId, paidAt);
+    return true;
   }
 
   private toPix(purchaseId: string, pix: StoredPix): PixDto {

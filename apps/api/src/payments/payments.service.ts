@@ -5,7 +5,11 @@ import { CLOCK } from '../common/clock.js';
 import type { Clock } from '../common/clock.js';
 import type { Env } from '../config/env.validation.js';
 import { PAYMENT_GATEWAY } from './payment-gateway.js';
-import type { PaymentGateway, PixCharge } from './payment-gateway.js';
+import type {
+  PaymentGateway,
+  PixCharge,
+  ProviderPayment,
+} from './payment-gateway.js';
 import { isAuthenticWebhook } from './webhook-signature.js';
 import type { WebhookToVerify } from './webhook-signature.js';
 
@@ -24,8 +28,23 @@ export interface StoredPix {
   pixQrCodeBase64: string;
 }
 
+/** O `Payment` gravado de uma cobrança, para conferir a resposta do provedor. */
+export interface ChargedPayment {
+  id: string;
+  purchaseId: string;
+  providerChargeId: string;
+  amountCents: number;
+}
+
+/** Um aviso de pagamento recebido (`PaymentEvent`). */
+export interface PaymentNoticeRecord {
+  providerEventId: string;
+  type: string;
+  payload: Prisma.InputJsonValue;
+}
+
 /**
- * Dono da tabela `Payment` e da fronteira com o gateway (architecture §2.1, item 10).
+ * Dono das tabelas `Payment` e `PaymentEvent` e da fronteira com o gateway (architecture §2.1, item 10).
  * Os métodos que gravam recebem o client da transação de quem chama, para a
  * gravação entrar na mesma `$transaction` que muda a compra.
  */
@@ -136,6 +155,53 @@ export class PaymentsService {
     await tx.payment.update({
       where: { id: paymentId },
       data: { providerChargeId },
+    });
+  }
+
+  /** O `Payment` da cobrança, ou `null` se ela não foi gravada por este sistema. */
+  async findByProviderCharge(
+    db: Prisma.TransactionClient,
+    providerChargeId: string,
+  ): Promise<ChargedPayment | null> {
+    const payment = await db.payment.findUnique({
+      where: { providerChargeId },
+      select: {
+        id: true,
+        purchaseId: true,
+        providerChargeId: true,
+        amountCents: true,
+      },
+    });
+    // Achado pelo `providerChargeId`, ele não é nulo.
+    return payment as ChargedPayment | null;
+  }
+
+  /** O pagamento como o provedor o vê (RN02); `BadGatewayException` se ele falhar. */
+  fetchPayment(providerChargeId: string): Promise<ProviderPayment | null> {
+    return this.gateway.getPayment(providerChargeId);
+  }
+
+  /** Registra o aviso; o repetido em corrida cai no `ON CONFLICT DO NOTHING` em vez de dar 500. */
+  async recordEvent(
+    tx: Prisma.TransactionClient,
+    paymentId: string,
+    notice: PaymentNoticeRecord,
+  ): Promise<void> {
+    await tx.paymentEvent.createMany({
+      data: { paymentId, ...notice, receivedAt: this.clock.now() },
+      skipDuplicates: true,
+    });
+  }
+
+  /** O `Payment` da compra passa a `APPROVED`, com a hora da confirmação. */
+  async markApproved(
+    tx: Prisma.TransactionClient,
+    purchaseId: string,
+    paidAt: Date,
+  ): Promise<void> {
+    await tx.payment.update({
+      where: { purchaseId },
+      data: { status: 'APPROVED', paidAt },
     });
   }
 }

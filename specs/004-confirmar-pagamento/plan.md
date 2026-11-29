@@ -143,7 +143,7 @@ da Atividade 14 ("notificação assinada por você").
   - Teste primeiro: unitário de `signWebhook` contra o `WebhookSignatureValidator` do SDK. E2e de `POST /webhooks/mercadopago` com o gateway dublado: sem `x-signature`, assinatura errada, segredo errado, `ts` a 6 min do relógio fixo e `data.id` trocado → `401`, dublê não chamado, nada no banco; aviso assinado de tipo `merchant_order` → `200`, dublê não chamado. Falha: a rota não existe.
   - Arquivos previstos: `apps/api/src/payments/webhook-signature.ts` (+ spec), `payments.service.ts`, `apps/api/src/purchases/webhooks.controller.ts`, `purchases.module.ts`, `apps/api/test/webhooks.e2e-spec.ts`.
 
-- [ ] **Tarefa 4 — Confirmar a compra pelo aviso de pagamento aprovado**
+- [x] **Tarefa 4 — Confirmar a compra pelo aviso de pagamento aprovado**
   - Cobre: CA1, CA3, CA5
   - Teste primeiro: unitário de `generateCancelCode`/`hashCancelCode` (formato, alfabeto, hash do código normalizado). E2e com compra `PENDING` montada pelo checkout e o dublê respondendo:
     - aprovado e conferido → `200`, compra e reservas `CONFIRMED`, `Payment` `APPROVED` com `paidAt` do relógio fixo, `cancelCodeHash` e `cancelCodePending` gravados, `PaymentEvent` registrado, grade com **Reservado**;
