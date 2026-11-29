@@ -69,4 +69,14 @@ describe('CompraConfirmada (CA9)', () => {
       'O código de cancelamento já foi mostrado e não pode ser exibido de novo.',
     )
   })
+
+  it('Voltar para a grade avisa a página (CA17)', async () => {
+    const wrapper = mount(CompraConfirmada, { props: { slots: SLOTS } })
+
+    const button = wrapper.get('[data-test="back-to-grid"]')
+    expect(button.text()).toBe('Voltar para a grade')
+    await button.trigger('click')
+
+    expect(wrapper.emitted('back')).toHaveLength(1)
+  })
 })

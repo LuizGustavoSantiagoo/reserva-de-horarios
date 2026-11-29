@@ -189,6 +189,7 @@ onUnmounted(() => {
       v-if="confirmed"
       :slots="confirmed.slots"
       :cancel-code="confirmed.cancelCode"
+      @back="router.push({ name: 'grade' })"
     />
     <template v-else-if="pix">
       <PixPanel

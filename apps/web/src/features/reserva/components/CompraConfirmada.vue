@@ -10,6 +10,8 @@ const props = defineProps<{
   cancelCode?: string
 }>()
 
+defineEmits<{ back: [] }>()
+
 const copyStatus = ref<string>()
 
 async function copy(): Promise<void> {
@@ -65,5 +67,13 @@ async function copy(): Promise<void> {
     <p v-else data-test="cancel-code-gone" role="status" class="text-corpo text-texto">
       O código de cancelamento já foi mostrado e não pode ser exibido de novo.
     </p>
+    <button
+      type="button"
+      data-test="back-to-grid"
+      class="flex h-11 items-center justify-center rounded-lg bg-primaria px-lg text-corpo font-semibold text-texto hover:bg-primaria-escura hover:text-superficie focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primaria-escura"
+      @click="$emit('back')"
+    >
+      Voltar para a grade
+    </button>
   </section>
 </template>

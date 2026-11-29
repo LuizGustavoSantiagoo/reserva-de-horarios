@@ -102,6 +102,10 @@ Definições usadas por todos os critérios abaixo:
 - [ ] **CA15 — Dado** a API sem `PAGAMENTO_ACCESS_TOKEN` e com `PAGAMENTO_WEBHOOK_SECRET`, **quando** rodo o comando de terminal de simular pagamento com o `id` de uma compra `PENDING`, **então** ele marca a cobrança dela como paga no provedor local e envia ao `POST /webhooks/mercadopago` um aviso assinado com o `data.id` dela; a compra é confirmada pelo mesmo caminho do CA1 e a tela de espera vira a confirmação com o código. Sem o comando, a consulta ao provedor local responde pendente, e o **Conferir pagamento** mostra "O pagamento ainda não foi identificado.". O comando recusa com mensagem clara se faltar o segredo ou a compra não tiver Pix, e nunca mostra o segredo.
 - [ ] **CA16 — Dado** a API com `PAGAMENTO_ACCESS_TOKEN` e sem `PAGAMENTO_WEBHOOK_SECRET`, **quando** ela sobe, **então** o boot falha com um erro que cita `PAGAMENTO_WEBHOOK_SECRET`.
 
+### Volta à grade
+
+- [ ] **CA17 — Dado** que estou na tela de confirmação, **quando** clico em **Voltar para a grade**, **então** vou para a grade pública e o horário que comprei aparece como **Reservado** com a parte do meu e-mail antes do @.
+
 ## Fora de escopo
 
 - **Pagamento que chega com a compra já `EXPIRED`** (RN18) e expirar a compra `PENDING` aos 15 minutos: US04 (#5). Aqui esse aviso cai no CA3 (não confirma) com `// TODO #5`.

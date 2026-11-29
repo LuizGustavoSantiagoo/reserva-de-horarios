@@ -206,6 +206,11 @@ da Atividade 14 ("notificação assinada por você").
     Falha: os componentes não existem.
   - Arquivos previstos: `apps/web/src/features/reserva/pages/ReservaPage.vue` (+ spec), `apps/web/src/features/reserva/components/PagamentoEspera.vue` e `CompraConfirmada.vue` (+ specs), `apps/web/src/features/reserva/services/reserva.service.ts` (+ spec).
 
+- [x] **Tarefa 11 — Voltar da confirmação para a grade**
+  - Cobre: CA17
+  - Teste primeiro: spec de componente: a confirmação mostra o botão **Voltar para a grade** e, ao clicar, a página navega para a grade (`name: 'grade'` ou a rota `/`), e a compra não fica mais na memória (`usePurchase`). Falha: o botão não existe.
+  - Arquivos previstos: `apps/web/src/features/reserva/components/CompraConfirmada.vue` (+ spec), `apps/web/src/features/reserva/pages/ReservaPage.vue` (+ spec).
+
 ## Critérios sem tarefa
 
 -

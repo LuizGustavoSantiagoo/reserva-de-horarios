@@ -459,5 +459,18 @@ describe('ReservaPage', () => {
         'não pode ser exibido de novo',
       )
     })
+
+    it('Voltar para a grade leva à grade, com a compra fora da memória (CA17)', async () => {
+      confirmMock.mockResolvedValue({ ...CONFIRMED, cancelCode: CODE })
+      const { wrapper, router } = await showPix()
+
+      await wrapper.get('[data-test="confirm-payment"]').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-test="back-to-grid"]').trigger('click')
+      await flushPromises()
+
+      expect(router.currentRoute.value.name).toBe('grade')
+      expect(usePurchase().purchase.value).toBeUndefined()
+    })
   })
 })
