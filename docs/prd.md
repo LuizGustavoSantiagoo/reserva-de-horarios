@@ -1,7 +1,7 @@
 # 📄 Product Requirements Document (PRD)
 
 **Projeto:** Reserva de Horários em Quadras de Areia
-**Versão:** 1.9.0
+**Versão:** 1.10.0
 **Última atualização:** 2026-11-27
 
 > 🤖 **Este documento é a fonte da verdade sobre o QUE o produto faz.** Regra de
@@ -97,7 +97,7 @@ eu saiba o que está livre sem perguntar para ninguém.
 
 ---
 
-### US02 — Reservar horários e gerar o Pix · `Must Have` · `M` · Status: `🟡 Ready`
+### US02 — Reservar horários e gerar o Pix · `Must Have` · `M` · Status: `🟢 Live`
 
 **Como** cliente, **eu quero** escolher um ou mais horários livres e pagar tudo com um só
 Pix **para que** os horários fiquem guardados no meu nome sem depender de conversa.
@@ -357,3 +357,4 @@ imprevisto de quem pediu cancelamento por fora.
 | 2026-11-22 | 1.7.0 | Spec da US07 (#8): o **Operador** passa a ver os dados da arena e a lista de quadras no painel, só para leitura, e é recusado ao alterá-las (§3, US07) |
 | 2026-11-22 | 1.8.0 | Fechamento da US07 (#8), com escopo reduzido: ver a arena com as quadras, cadastrar e renomear quadra; story em `🟢 Live` (inativar, editar a arena e excluir quadra ficam para uma Issue própria) |
 | 2026-11-27 | 1.9.0 | Spec da US02 (#3): o cliente passa a se identificar por **e-mail e telefone**, sem nome, porque o provedor de pagamento (Mercado Pago, Atividade 14) exige o e-mail de quem paga; a grade mostra *Reservado* com a parte do e-mail antes do @ (RN05, RN06, US01, US02, US03, US09, glossário, atores) |
+| 2026-11-29 | 1.10.0 | Fechamento da US02 (#3): story em `🟢 Live` |

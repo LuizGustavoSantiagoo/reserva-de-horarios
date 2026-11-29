@@ -1,7 +1,7 @@
 # 🛠️ Architecture / Software Design Document
 
 **Projeto:** Reserva de Horários em Quadras de Areia
-**Versão:** 1.13.0
+**Versão:** 1.14.0
 **Última atualização:** 2026-11-27
 
 > 🤖 **O `prd.md` responde _o quê_ o produto faz. Este responde _onde as coisas
@@ -146,9 +146,11 @@ repassam o comando a cada app com `npm --prefix`.
 4. **Exclusividade do horário (RN01, NFR de concorrência).** A garantia é do
    **banco**: índice **único parcial** em `Reservation (courtId, startsAt)`
    restrito aos status `HELD`, `PENDING` e `CONFIRMED`, declarado no schema com o
-   preview `partialIndexes` (Prisma 7.4+). A segunda tentativa recebe `P2002`, que
-   o service traduz em **409 Conflict** ("horário ocupado"). Checagem prévia na
-   aplicação é cortesia de UX, nunca a garantia.
+   preview `partialIndexes` (Prisma 7.4+). A pré-reserva grava as reservas com
+   `createMany({ skipDuplicates: true })` (`ON CONFLICT DO NOTHING` sem alvo, que
+   vale também para o índice parcial) e relê o que entrou: o horário que perdeu a
+   disputa sai em `excluded`, e só quando nenhum entra a resposta é **409 Conflict**.
+   Checagem prévia na aplicação é cortesia de UX, nunca a garantia.
 5. **Formato de resposta e de erro (ID10).**
    - **Interceptor global** de resposta envelopa todo sucesso em `{ "data": ... }`.
    - **Exception Filter global** transforma toda exceção no formato único
@@ -157,7 +159,9 @@ repassam o comando a cada app com `npm --prefix`.
      500 com mensagem genérica e o detalhe vai só para o log, nunca para o cliente.
    - Recusas de negócio usam exceções do Nest (`ConflictException`,
      `NotFoundException`...), com mensagem clara em português; nada de `res.status`
-     manual no controller.
+     manual no controller. **Exceção:** escolher entre dois códigos de **sucesso**
+     (`201` ao criar, `200` no reenvio idempotente do checkout) com
+     `@Res({ passthrough: true })`; o envelope continua vindo do interceptor.
 6. **Autenticação e acesso (ID9, RN13).** `@nestjs/jwt` com **Guard próprio**, sem
    Passport:
    - `AuthGuard` **global** valida o `Authorization: Bearer <token>`; toda rota é
@@ -332,7 +336,7 @@ tudo daquele domínio junto. É essa pasta que o Mapa de Domínios (§6) aponta.
         │   │   ├── pagamento/     # Pix, espera e confirmação
         │   │   ├── cancelamento/  # cancelar com código
         │   │   └── admin/         # login, agenda do dia, arena e quadras, agenda semanal; session-expired.ts na raiz
-        │   ├── shared/            # componentes base (botão, campo, aviso) e composables comuns
+        │   ├── shared/            # componentes base (botão, campo, aviso), composables comuns e peças usadas por mais de um domínio (usePurchase, PixPanel)
         │   └── assets/            # main.css com @import "tailwindcss" e o @theme dos tokens
         └── e2e/                   # testes Playwright
 ```
@@ -341,6 +345,9 @@ Dentro de cada pasta de `features/`, a mesma forma: `pages/` (componentes de
 rota), `components/` (peças do domínio) e `services/` (o acesso à API daquele
 domínio). Pastas de código em inglês; as de `features/` seguem o nome da tela,
 porque espelham a interface, que é em português.
+
+Um domínio pode ter também `composables/` com estado só dele (ex.:
+`features/grade/composables/useSlotSelection.ts`).
 
 Exceção: `features/admin/session-expired.ts` fica na raiz do domínio, fora das três
 pastas. Não é página, componente nem service: é o callback de sessão expirada que o
@@ -545,6 +552,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | Grade pública | `apps/api/src/slots/` (lê courts, schedules, blocks e purchases pelos services exportados) + `apps/web/src/features/grade/` | sem guard (rota pública) | `PrismaService` nos services | US01 |
 | Autenticação e usuários do painel | `apps/api/src/auth/`, `apps/api/src/users/` e `apps/api/src/common/auth/` + `apps/web/src/features/admin/` | `AuthGuard` + `RolesGuard` globais; `@Public()` no login; `@Roles('ADMIN')` em `POST /users` e `GET /users` | `AdminUser` via `PrismaService` no `UsersService` | US06 |
 | Arena e quadras | `apps/api/src/arena/` (`GET /arena`, arena com as quadras pelo `include` da relação 1:N; `ArenaService` exportado) e `apps/api/src/courts/` (`POST /courts` e `PATCH /courts/:id`, que chegam à arena pelo `ArenaService`) + `apps/web/src/features/admin/` (`QuadrasPage`) | `AuthGuard` global; `GET /courts` com `@Public()`; `@Roles('ADMIN')` em `POST /courts` e `PATCH /courts/:id` | `Arena` e `Court` via `PrismaService` no `ArenaService` e no `CourtsService` | US07 |
+| Reserva e pagamento | `apps/api/src/purchases/` (`POST /purchases` e `POST /purchases/:id/checkout`; lê courts, schedules e blocks pelos services exportados; `ExpirationService` com cron) e `apps/api/src/payments/` (`PaymentGateway` com `MercadoPagoGateway` e `FakePaymentGateway`; `PaymentsService` exportado é o único que lê e grava `Payment`) + `apps/web/src/features/grade/` (seleção e **Reservar**), `apps/web/src/features/reserva/` (`ReservaPage`) e `apps/web/src/shared/` (`usePurchase`, `PixPanel`) | sem guard (rotas públicas, `@Public()`) | `Purchase` e `Reservation` no `PurchasesService`; `Payment` no `PaymentsService` | US02 |
 
 ---
 
@@ -568,6 +576,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | 2026-11-22 | 1.11.0 | Merge da branch da US01 (#2) na da US06 (#7): reúne o fechamento da US01 (1.6.0 da branch da US01: exceção do 404 no service e linha da grade no §6) com a 1.6.0–1.10.0 da US06 |
 | 2026-11-22 | 1.12.0 | Fechamento da US07 (#8): domínio `arena/` e as escritas de quadra em `courts/` (param `:id` validado por DTO) na linha nova do Mapa de Domínios (§6) |
 | 2026-11-27 | 1.13.0 | Spec da US02 (#3): provedor trocado de AbacatePay para **Mercado Pago** (Checkout Transparente, só Pix, credenciais de teste) por exigência da Atividade 14; cobrança com chave de idempotência = `Payment.id`; Pix com 30 min no gateway e 15 min no sistema; webhook pela assinatura `x-signature` do Mercado Pago; variáveis `PAGAMENTO_*`; `Purchase.customerName` vira `customerEmail` (RN05) e `Payment` guarda o QR do Pix |
+| 2026-11-29 | 1.14.0 | Fechamento da US02 (#3): exclusividade por `createMany` com `skipDuplicates` e releitura no lugar do `P2002` (§2.1, item 4); exceção do `@Res({ passthrough: true })` para escolher entre 201 e 200 (item 5); `EXPIRACAO_CRON_ATIVO` (item 11); `shared/` com `usePurchase` e `PixPanel` e `composables/` dentro de um domínio (§3); linha de reserva e pagamento no Mapa de Domínios (§6) |
 
 ---
 
