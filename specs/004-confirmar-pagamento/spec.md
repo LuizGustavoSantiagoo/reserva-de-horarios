@@ -1,6 +1,6 @@
 ---
 issue: 4
-status: rascunho   # rascunho | aprovada
+status: aprovada   # rascunho | aprovada
 ---
 
 # US03 — Confirmar a reserva pelo aviso de pagamento
