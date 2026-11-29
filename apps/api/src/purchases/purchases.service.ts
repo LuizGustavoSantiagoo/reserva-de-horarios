@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  GoneException,
   Inject,
   Injectable,
   Logger,
@@ -29,8 +30,10 @@ import {
 import { generateCancelCode, hashCancelCode } from './cancel-code.js';
 import type { CheckoutDto } from './dto/checkout.dto.js';
 import type { SlotRefDto } from './dto/create-purchase.dto.js';
+import type { CancelCodeDto } from './dto/cancel-code.dto.js';
 import type { PixDto } from './dto/pix.dto.js';
 import type { PurchaseDto } from './dto/purchase.dto.js';
+import type { PurchaseStatusDto } from './dto/purchase-status.dto.js';
 
 /** Status que ocupam o horário: os mesmos do índice único parcial (architecture §2.1, item 4). */
 const OCCUPYING_STATUSES: ReservationStatus[] = [
@@ -50,6 +53,10 @@ const PURCHASE_NOT_FOUND = 'compra não encontrada';
 /** CA8: a pré-reserva venceu (ou a compra já foi encerrada). */
 const HOLD_EXPIRED =
   'O prazo da pré-reserva acabou. Escolha os horários de novo.';
+
+/** CA7: o código só é entregue de compra confirmada, e uma vez só. */
+const NOT_CONFIRMED = 'Esta compra ainda não foi confirmada.';
+const CODE_DELIVERED = 'O código de cancelamento já foi entregue.';
 
 /** Data e hora da mensagem do CA5 no relógio de São Paulo, ex.: "29/11/2026 08:00". */
 const slotDateTime = new Intl.DateTimeFormat('pt-BR', {
@@ -353,6 +360,55 @@ export class PurchasesService {
     });
     await this.payments.markApproved(tx, purchaseId, paidAt);
     return true;
+  }
+
+  /** A situação da compra para a tela de espera (CA7). Só lê. */
+  async getStatus(id: string): Promise<PurchaseStatusDto> {
+    const found = await this.prisma.purchase.findUnique({
+      where: { id },
+      // `select` explícito: e-mail, telefone e pagamento não saem do banco (RN06).
+      select: {
+        status: true,
+        totalCents: true,
+        reservations: {
+          select: { courtId: true, startsAt: true, priceCents: true },
+          orderBy: { startsAt: 'asc' },
+        },
+      },
+    });
+    if (!found) throw new NotFoundException(PURCHASE_NOT_FOUND);
+    return {
+      status: found.status,
+      totalCents: found.totalCents,
+      slots: found.reservations.map(({ startsAt, ...slot }) => ({
+        ...slot,
+        startsAt: startsAt.toISOString(),
+      })),
+    };
+  }
+
+  /**
+   * Entrega o código de cancelamento uma vez só (CA7): lê a cópia e a apaga num
+   * `updateMany` condicionado a ela ainda existir. Entre pedidos simultâneos, só
+   * quem apagou a linha (`count === 1`) devolve o código; o outro recebe 410.
+   */
+  async deliverCancelCode(id: string): Promise<CancelCodeDto> {
+    return this.prisma.$transaction(async (tx) => {
+      const found = await tx.purchase.findUnique({
+        where: { id },
+        select: { status: true, cancelCodePending: true },
+      });
+      if (!found) throw new NotFoundException(PURCHASE_NOT_FOUND);
+      if (found.status !== 'CONFIRMED')
+        throw new ConflictException(NOT_CONFIRMED);
+      const { count } = await tx.purchase.updateMany({
+        where: { id, status: 'CONFIRMED', cancelCodePending: { not: null } },
+        data: { cancelCodePending: null },
+      });
+      if (count === 0 || !found.cancelCodePending)
+        throw new GoneException(CODE_DELIVERED);
+      return { cancelCode: found.cancelCodePending };
+    });
   }
 
   private toPix(purchaseId: string, pix: StoredPix): PixDto {

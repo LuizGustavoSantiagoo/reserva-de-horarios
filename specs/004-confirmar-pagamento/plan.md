@@ -158,7 +158,7 @@ da Atividade 14 ("notificação assinada por você").
   - Teste primeiro: e2e enviando o mesmo aviso aprovado duas vezes, e dois avisos de `id` diferente do mesmo pagamento, em sequência e com `Promise.all`. Resultado: uma confirmação, o mesmo `cancelCodeHash` e o mesmo `paidAt`, um `PaymentEvent` por `id`, e todas as respostas `200`. Falha: sem a checagem do `providerEventId`, o segundo aviso consulta e regrava, ou o `create` do evento repetido dá 500.
   - Arquivos previstos: `purchases.service.ts`, `apps/api/src/payments/payments.service.ts`, `apps/api/test/webhooks.e2e-spec.ts`.
 
-- [ ] **Tarefa 6 — Mostrar a situação da compra e entregar o código uma vez**
+- [x] **Tarefa 6 — Mostrar a situação da compra e entregar o código uma vez**
   - Cobre: CA7
   - Teste primeiro: e2e:
     - `GET /purchases/:id` devolve status, total e horários, sem e-mail, telefone nem dados de pagamento, e não muda o banco;

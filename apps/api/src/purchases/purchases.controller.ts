@@ -1,4 +1,14 @@
-import { Body, Controller, HttpStatus, Param, Post, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Res,
+} from '@nestjs/common';
 import {
   ApiExtraModels,
   ApiOperation,
@@ -8,14 +18,16 @@ import {
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Public } from '../common/auth/public.decorator.js';
+import { CancelCodeDto } from './dto/cancel-code.dto.js';
 import { CheckoutDto, PurchaseIdParamDto } from './dto/checkout.dto.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
 import { PixDto } from './dto/pix.dto.js';
 import { PurchaseDto } from './dto/purchase.dto.js';
+import { PurchaseStatusDto } from './dto/purchase-status.dto.js';
 import { PurchasesService } from './purchases.service.js';
 
 @ApiTags('purchases')
-@ApiExtraModels(PurchaseDto, PixDto)
+@ApiExtraModels(PurchaseDto, PixDto, PurchaseStatusDto, CancelCodeDto)
 @Controller('purchases')
 export class PurchasesController {
   constructor(private readonly purchases: PurchasesService) {}
@@ -114,5 +126,75 @@ export class PurchasesController {
     // 201 quando o Pix nasce agora; 200 no reenvio (CA11). O envelope segue com o interceptor.
     res.status(created ? HttpStatus.CREATED : HttpStatus.OK);
     return pix;
+  }
+
+  @Public()
+  @Get(':id')
+  @ApiOperation({
+    summary:
+      'Situação da compra para a tela de espera (rota pública); só lê, não muda nada',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'O status, o total e os horários da compra, dentro do envelope `data`; sem e-mail, telefone nem dados do pagamento (RN06)',
+    schema: {
+      type: 'object',
+      properties: { data: { $ref: getSchemaPath(PurchaseStatusDto) } },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description: '`id` que não é UUID, apontado em `fields`',
+  })
+  @ApiResponse({ status: 404, description: '"compra não encontrada"' })
+  @ApiResponse({
+    status: 500,
+    description: 'Erro interno, no formato único de erro',
+  })
+  getStatus(@Param() params: PurchaseIdParamDto): Promise<PurchaseStatusDto> {
+    return this.purchases.getStatus(params.id);
+  }
+
+  @Public()
+  @Post(':id/cancel-code')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary:
+      'Entrega o código de cancelamento da compra confirmada uma única vez (rota pública)',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'O código, dentro do envelope `data`, com `Cache-Control: no-store`; a cópia guardada é apagada na mesma operação, e entre pedidos simultâneos só um recebe o código',
+    schema: {
+      type: 'object',
+      properties: { data: { $ref: getSchemaPath(CancelCodeDto) } },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description: '`id` que não é UUID, apontado em `fields`',
+  })
+  @ApiResponse({ status: 404, description: '"compra não encontrada"' })
+  @ApiResponse({
+    status: 409,
+    description:
+      '"Esta compra ainda não foi confirmada." — a compra não está `CONFIRMED`',
+  })
+  @ApiResponse({
+    status: 410,
+    description:
+      '"O código de cancelamento já foi entregue." — a cópia já foi apagada por uma entrega anterior',
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Erro interno, no formato único de erro',
+  })
+  deliverCancelCode(
+    @Param() params: PurchaseIdParamDto,
+  ): Promise<CancelCodeDto> {
+    return this.purchases.deliverCancelCode(params.id);
   }
 }

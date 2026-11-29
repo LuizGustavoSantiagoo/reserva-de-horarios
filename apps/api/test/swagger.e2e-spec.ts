@@ -201,6 +201,46 @@ describe('/docs-json (e2e)', () => {
     ]);
   });
 
+  it('GET /purchases/{id} é pública, documenta 200, 400 e 404 e o DTO de saída', () => {
+    const operation = document.paths['/purchases/{id}']?.get;
+
+    expect(operation?.security).toBeUndefined();
+    expect(Object.keys(operation?.responses ?? {})).toEqual(
+      expect.arrayContaining(['200', '400', '404']),
+    );
+    expect(JSON.stringify(operation?.responses?.['200'])).toContain(
+      '#/components/schemas/PurchaseStatusDto',
+    );
+    expect(
+      Object.keys(
+        document.components?.schemas?.PurchaseStatusDto?.properties ?? {},
+      ),
+    ).toEqual(['status', 'totalCents', 'slots']);
+  });
+
+  it('POST /purchases/{id}/cancel-code é pública, documenta 200, 400, 404, 409 e 410 e o DTO de saída', () => {
+    const operation = document.paths['/purchases/{id}/cancel-code']?.post;
+
+    expect(operation?.security).toBeUndefined();
+    expect(Object.keys(operation?.responses ?? {})).toEqual(
+      expect.arrayContaining(['200', '400', '404', '409', '410']),
+    );
+    expect(JSON.stringify(operation?.responses?.['200'])).toContain(
+      '#/components/schemas/CancelCodeDto',
+    );
+    expect(JSON.stringify(operation?.responses?.['409'])).toContain(
+      'Esta compra ainda não foi confirmada.',
+    );
+    expect(JSON.stringify(operation?.responses?.['410'])).toContain(
+      'O código de cancelamento já foi entregue.',
+    );
+    expect(
+      Object.keys(
+        document.components?.schemas?.CancelCodeDto?.properties ?? {},
+      ),
+    ).toEqual(['cancelCode']);
+  });
+
   it('POST /webhooks/mercadopago é pública e documenta 200 e 401', () => {
     const operation = document.paths['/webhooks/mercadopago']?.post;
 
