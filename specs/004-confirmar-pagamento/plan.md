@@ -133,7 +133,7 @@ da Atividade 14 ("notificação assinada por você").
   - Teste primeiro: unitário do `validateEnv`: com `PAGAMENTO_ACCESS_TOKEN` e sem `PAGAMENTO_WEBHOOK_SECRET` derruba o boot citando a variável; sem os dois, ou com os dois, sobe. Falha: a variável não existe no `validateEnv`. Passo técnico: a migration (`APPROVED`, `PaymentEvent`, `cancelCodePending`, `cancelCodeHash @unique`, `simulatedPaidAt`) destrava as Tarefas 2 a 9.
   - Arquivos previstos: `apps/api/prisma/schema.prisma` + migration, `apps/api/src/config/env.validation.ts` (+ spec), `apps/api/.env.example`, `apps/api/vitest.config.e2e.ts`.
 
-- [ ] **Tarefa 2 — Consultar o pagamento no provedor**
+- [x] **Tarefa 2 — Consultar o pagamento no provedor**
   - Cobre: passo técnico (destrava as Tarefas 4 e 7)
   - Teste primeiro: unitário do `MercadoPagoGateway.getPayment` com o SDK dublado: aprovado com centavos arredondados (19.99 → 1999), `external_reference`, 404 → `null`, falha → `BadGatewayException` com a causa no log e sem o token. Unitário do `FakePaymentGateway.getPayment`: `pending` sem `simulatedPaidAt`, `approved` com ele, `null` para cobrança desconhecida. Falha: o método não existe.
   - Arquivos previstos: `apps/api/src/payments/payment-gateway.ts`, `mercado-pago.gateway.ts`, `fake-payment.gateway.ts`, `payments.module.ts` (+ specs).

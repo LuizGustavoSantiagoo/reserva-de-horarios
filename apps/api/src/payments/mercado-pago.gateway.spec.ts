@@ -1,4 +1,5 @@
 import { BadGatewayException, Logger } from '@nestjs/common';
+import { MPBadRequestError, MPServerError } from 'mercadopago';
 import { MercadoPagoGateway } from './mercado-pago.gateway.js';
 
 // A validade do gateway é 30 min a partir do relógio; os 15 min do sistema ficam no Payment.
@@ -25,12 +26,18 @@ const pixResponse = {
   },
 };
 
-function setup(create = vi.fn().mockResolvedValue(pixResponse)) {
-  return { create, gateway: new MercadoPagoGateway({ create }, clock) };
+function setup(create = vi.fn().mockResolvedValue(pixResponse), get = vi.fn()) {
+  return {
+    create,
+    get,
+    gateway: new MercadoPagoGateway({ create, get }, clock),
+  };
 }
 
 describe('MercadoPagoGateway.createPixCharge', () => {
-  const logError = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+  const logError = vi
+    .spyOn(Logger.prototype, 'error')
+    .mockImplementation(() => {});
   beforeEach(() => logError.mockClear());
 
   it('manda a cobrança Pix em reais, com a referência, a validade e a chave de idempotência', async () => {
@@ -82,13 +89,15 @@ describe('MercadoPagoGateway.createPixCharge', () => {
   });
 
   it('registra a causa da falha do SDK no log, sem o token, e responde genérico', async () => {
-    // Forma do erro que o SDK rejeita: o corpo da API, às vezes com a requisição junto.
-    const sdkError = {
-      message: 'invalid payer email',
-      status: 400,
-      cause: [{ code: 2034, description: 'Invalid users involved' }],
-      headers: { Authorization: 'Bearer TEST-segredo-do-token' },
-    };
+    // O erro que o SDK lança; o header é plantado para provar que o log não o copia.
+    const sdkError = Object.assign(
+      new MPBadRequestError({
+        message: 'invalid payer email',
+        status: 400,
+        cause: [{ code: 2034, description: 'Invalid users involved' }],
+      }),
+      { headers: { Authorization: 'Bearer TEST-segredo-do-token' } },
+    );
     const { gateway } = setup(vi.fn().mockRejectedValue(sdkError));
 
     await expect(gateway.createPixCharge(input)).rejects.toThrow(
@@ -98,6 +107,7 @@ describe('MercadoPagoGateway.createPixCharge', () => {
     const logged = JSON.stringify(logError.mock.calls);
     expect(logged).toContain('invalid payer email');
     expect(logged).toContain('2034');
+    expect(logged).toContain('400');
     expect(logged).not.toContain('TEST-segredo-do-token');
   });
 
@@ -125,5 +135,87 @@ describe('MercadoPagoGateway.createPixCharge', () => {
     const logged = JSON.stringify(logError.mock.calls);
     expect(logged).toContain('rejected');
     expect(logged).toContain('cc_rejected_other_reason');
+  });
+});
+
+describe('MercadoPagoGateway.getPayment', () => {
+  const logError = vi
+    .spyOn(Logger.prototype, 'error')
+    .mockImplementation(() => {});
+  beforeEach(() => logError.mockClear());
+
+  it('consulta pelo id e devolve status, referência e o valor em centavos arredondados', async () => {
+    const get = vi.fn().mockResolvedValue({
+      id: 123456789,
+      status: 'approved',
+      external_reference: PURCHASE_ID,
+      transaction_amount: 19.99,
+    });
+    const { gateway } = setup(undefined, get);
+
+    await expect(gateway.getPayment('123456789')).resolves.toEqual({
+      id: '123456789',
+      status: 'approved',
+      externalReference: PURCHASE_ID,
+      amountCents: 1999,
+    });
+    expect(get).toHaveBeenCalledWith({ id: '123456789' });
+  });
+
+  it('sem external_reference devolve externalReference null', async () => {
+    const get = vi.fn().mockResolvedValue({
+      id: 123456789,
+      status: 'pending',
+      transaction_amount: 80,
+    });
+    const { gateway } = setup(undefined, get);
+
+    await expect(gateway.getPayment('123456789')).resolves.toMatchObject({
+      status: 'pending',
+      externalReference: null,
+      amountCents: 8000,
+    });
+  });
+
+  it('devolve null quando o provedor diz que o pagamento não existe (404)', async () => {
+    const get = vi
+      .fn()
+      .mockRejectedValue({ status: 404, message: 'Payment not found' });
+    const { gateway } = setup(undefined, get);
+
+    await expect(gateway.getPayment('999')).resolves.toBeNull();
+  });
+
+  it.each([
+    ['rede ou timeout', new Error('timeout')],
+    ['erro 5xx', { status: 500, message: 'internal_error' }],
+  ])('lança BadGatewayException em %s', async (_caso, failure) => {
+    const { gateway } = setup(undefined, vi.fn().mockRejectedValue(failure));
+
+    await expect(gateway.getPayment('123456789')).rejects.toBeInstanceOf(
+      BadGatewayException,
+    );
+  });
+
+  it('registra a causa da falha no log, sem o token', async () => {
+    const sdkError = Object.assign(
+      new MPServerError({
+        message: 'internal_error',
+        status: 503,
+        cause: [{ code: 9999, description: 'Service unavailable' }],
+      }),
+      { headers: { Authorization: 'Bearer TEST-segredo-do-token' } },
+    );
+    const { gateway } = setup(undefined, vi.fn().mockRejectedValue(sdkError));
+
+    await expect(gateway.getPayment('123456789')).rejects.toBeInstanceOf(
+      BadGatewayException,
+    );
+
+    const logged = JSON.stringify(logError.mock.calls);
+    expect(logged).toContain('internal_error');
+    expect(logged).toContain('9999');
+    expect(logged).toContain('503');
+    expect(logged).not.toContain('TEST-segredo-do-token');
   });
 });

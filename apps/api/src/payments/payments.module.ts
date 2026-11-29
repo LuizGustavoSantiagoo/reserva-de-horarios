@@ -4,6 +4,7 @@ import { MercadoPagoConfig, Payment } from 'mercadopago';
 import { CLOCK, clockProvider } from '../common/clock.js';
 import type { Clock } from '../common/clock.js';
 import type { Env } from '../config/env.validation.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { FakePaymentGateway } from './fake-payment.gateway.js';
 import { MercadoPagoGateway } from './mercado-pago.gateway.js';
 import { PAYMENT_GATEWAY } from './payment-gateway.js';
@@ -17,9 +18,10 @@ const GATEWAY_TIMEOUT_MS = 5000;
 export function createPaymentGateway(
   config: ConfigService<Env, true>,
   clock: Clock,
+  prisma: PrismaService,
 ): PaymentGateway {
   const accessToken = config.get('PAGAMENTO_ACCESS_TOKEN', { infer: true });
-  if (!accessToken?.trim()) return new FakePaymentGateway();
+  if (!accessToken?.trim()) return new FakePaymentGateway(prisma);
 
   const client = new MercadoPagoConfig({
     accessToken,
@@ -33,7 +35,7 @@ export function createPaymentGateway(
     clockProvider,
     {
       provide: PAYMENT_GATEWAY,
-      inject: [ConfigService, CLOCK],
+      inject: [ConfigService, CLOCK, PrismaService],
       useFactory: createPaymentGateway,
     },
     PaymentsService,
