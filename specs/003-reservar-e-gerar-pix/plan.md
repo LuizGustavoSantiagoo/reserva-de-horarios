@@ -116,7 +116,7 @@ o nome). Os testes não a definem, então rodam com o fake.
   - Teste primeiro: e2e com um horário já `HELD` por outra compra → `201` com ele em `excluded` e total só dos outros; todos ocupados → `409` e nenhuma compra gravada; dois `POST /purchases` simultâneos (`Promise.all`) para o mesmo horário → só uma compra fica com ele. Falha: hoje o conflito derruba a transação inteira.
   - Arquivos previstos: `purchases.service.ts`, `apps/api/test/purchases.e2e-spec.ts`.
 
-- [ ] **Tarefa 4 — Recusar horário bloqueado, iniciado ou fora da agenda**
+- [x] **Tarefa 4 — Recusar horário bloqueado, iniciado ou fora da agenda**
   - Cobre: CA5
   - Teste primeiro: unitário do `PurchasesService` com dublês dos services e e2e para cada caso (bloqueado, já iniciado, quadra inativa, quadra inexistente → `404`, fora da agenda) → `409` com a mensagem e nenhuma compra, nem com os outros horários.
   - Arquivos previstos: `purchases.service.ts`, `purchases.service.spec.ts`, `apps/api/test/purchases.e2e-spec.ts`.

@@ -45,6 +45,14 @@ export class CourtsService {
     });
   }
 
+  /** A quadra, ativa ou inativa, se existir; senão, `null`. */
+  findById(id: string): Promise<AdminCourtDto | null> {
+    return this.prisma.court.findUnique({
+      where: { id },
+      select: ADMIN_FIELDS,
+    });
+  }
+
   /**
    * Cadastra uma quadra ativa ligada à arena única; o cliente nunca informa a
    * arena. O nome chega sem espaços nas pontas (DTO) e não pode repetir o de outra

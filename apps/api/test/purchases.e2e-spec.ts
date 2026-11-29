@@ -304,6 +304,125 @@ describe('pré-reserva (e2e)', () => {
       expect(await prisma.reservation.count()).toBe(1);
     });
 
+    describe('CA5: horário que não pode ser reservado', () => {
+      const unavailable = (when: string, court: string) =>
+        `O horário ${when} da quadra ${court} não pode ser reservado.`;
+
+      // Cada caso pede junto um horário válido: nem ele pode ser gravado.
+      const post = (slot: { courtId: string; startsAt: string }) =>
+        request(app.getHttpServer())
+          .post('/purchases')
+          .send({ slots: [{ courtId: court2, startsAt: MONDAY_2PM }, slot] });
+
+      async function expectNothingSaved(
+        response: request.Response,
+        statusCode: number,
+        message: string,
+      ): Promise<void> {
+        expect(response.status).toBe(statusCode);
+        expect(withoutTimestamp(response.body)).toEqual({
+          statusCode,
+          error: statusCode === 404 ? 'Not Found' : 'Conflict',
+          message,
+          path: '/purchases',
+        });
+        expect(await prisma.purchase.count()).toBe(0);
+        expect(await prisma.reservation.count()).toBe(0);
+      }
+
+      it('bloqueado → 409', async () => {
+        await prisma.block.create({
+          data: {
+            courtId: court1,
+            startsAt: new Date(SUNDAY_8AM),
+            reason: 'Manutenção',
+          },
+        });
+
+        const response = await post({ courtId: court1, startsAt: SUNDAY_8AM });
+
+        await expectNothingSaved(
+          response,
+          409,
+          unavailable('02/06/2030 08:00', 'Quadra 1'),
+        );
+      });
+
+      it('já iniciado (começa agora, dentro da agenda) → 409', async () => {
+        await prisma.scheduleRule.create({
+          data: {
+            courtId: court1,
+            weekday: 0,
+            startHour: 5,
+            endHour: 7,
+            priceCents: 5000,
+          },
+        });
+
+        const response = await post({
+          courtId: court1,
+          startsAt: NOW.toISOString(),
+        });
+
+        await expectNothingSaved(
+          response,
+          409,
+          unavailable('02/06/2030 06:00', 'Quadra 1'),
+        );
+      });
+
+      it('quadra inativa → 409 com o nome dela', async () => {
+        await prisma.court.update({
+          where: { id: court1 },
+          data: { isActive: false },
+        });
+
+        const response = await post({ courtId: court1, startsAt: SUNDAY_8AM });
+
+        await expectNothingSaved(
+          response,
+          409,
+          unavailable('02/06/2030 08:00', 'Quadra 1'),
+        );
+      });
+
+      it('quadra inexistente → 404', async () => {
+        const response = await post({
+          courtId: '00000000-0000-4000-8000-000000000000',
+          startsAt: SUNDAY_8AM,
+        });
+
+        await expectNothingSaved(response, 404, 'quadra não encontrada');
+      });
+
+      it('fora da agenda da quadra → 409', async () => {
+        // 11h de domingo em São Paulo: entre as faixas das 8h–10h e das 18h–22h.
+        const response = await post({
+          courtId: court1,
+          startsAt: '2030-06-02T14:00:00.000Z',
+        });
+
+        await expectNothingSaved(
+          response,
+          409,
+          unavailable('02/06/2030 11:00', 'Quadra 1'),
+        );
+      });
+
+      it('fora da hora cheia de São Paulo (08:30) → 409', async () => {
+        const response = await post({
+          courtId: court1,
+          startsAt: '2030-06-02T11:30:00.000Z',
+        });
+
+        await expectNothingSaved(
+          response,
+          409,
+          unavailable('02/06/2030 08:30', 'Quadra 1'),
+        );
+      });
+    });
+
     const INVALID_BODIES: {
       caso: string;
       body: () => unknown;

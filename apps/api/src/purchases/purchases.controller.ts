@@ -38,6 +38,16 @@ export class PurchasesController {
       'Sem `slots`, lista vazia, horário repetido, `courtId` que não é UUID, `startsAt` que não é ISO 8601 ou campo não declarado (ex.: `totalCents`), com cada campo que falhou em `fields`',
   })
   @ApiResponse({
+    status: 404,
+    description:
+      '"quadra não encontrada" — um dos horários aponta para quadra inexistente; nenhuma compra é gravada',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      '"O horário <data e hora> da quadra <nome> não pode ser reservado." — horário bloqueado, já iniciado, de quadra inativa ou fora da agenda; recusa o pedido inteiro, nem os outros horários são gravados. Ou "Alguém está reservando estes horários agora. Eles podem voltar em instantes." — todos os horários pedidos estão ocupados',
+  })
+  @ApiResponse({
     status: 500,
     description: 'Erro interno, no formato único de erro',
   })

@@ -159,6 +159,15 @@ describe('/docs-json (e2e)', () => {
     ).toEqual(['id', 'isActive', 'name']);
   });
 
+  it('POST /purchases é pública e documenta 201, 400, 404 e 409', () => {
+    const operation = document.paths['/purchases']?.post;
+
+    expect(operation?.security).toBeUndefined();
+    expect(Object.keys(operation?.responses ?? {})).toEqual(
+      expect.arrayContaining(['201', '400', '404', '409']),
+    );
+  });
+
   it.each([
     { rota: 'GET /', path: '/', method: 'get' },
     { rota: 'GET /courts', path: '/courts', method: 'get' },

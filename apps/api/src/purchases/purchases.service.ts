@@ -1,12 +1,20 @@
-import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import type { ReservationStatus } from '../../generated/prisma/enums.js';
+import { BlocksService } from '../blocks/blocks.service.js';
 import { CLOCK } from '../common/clock.js';
 import type { Clock } from '../common/clock.js';
+import { CourtsService } from '../courts/courts.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SchedulesService } from '../schedules/schedules.service.js';
 import {
   saoPauloDate,
   saoPauloHour,
+  saoPauloHourToInstant,
   weekdayOf,
 } from '../slots/sao-paulo-time.js';
 import type { SlotRefDto } from './dto/create-purchase.dto.js';
@@ -23,6 +31,21 @@ const OCCUPYING_STATUSES: ReservationStatus[] = [
 const SLOTS_TAKEN =
   'Alguém está reservando estes horários agora. Eles podem voltar em instantes.';
 
+const COURT_NOT_FOUND = 'quadra não encontrada';
+
+/** Data e hora da mensagem do CA5 no relógio de São Paulo, ex.: "29/11/2026 08:00". */
+const slotDateTime = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  dateStyle: 'short',
+  timeStyle: 'short',
+});
+
+interface PricedSlot {
+  courtId: string;
+  startsAt: Date;
+  priceCents: number;
+}
+
 /** Prazo da pré-reserva (RN16). */
 const HOLD_MS = 3 * 60 * 1000;
 
@@ -37,7 +60,9 @@ export interface ActiveReservation {
 export class PurchasesService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly courts: CourtsService,
     private readonly schedules: SchedulesService,
+    private readonly blocks: BlocksService,
     @Inject(CLOCK) private readonly clock: Clock,
   ) {}
 
@@ -45,24 +70,14 @@ export class PurchasesService {
    * Pré-reserva os horários pedidos por 3 minutos: a compra e uma reserva por
    * horário, todas `HELD`, cada reserva com o preço da agenda (RN10). Horário já
    * ocupado sai em `excluded` (CA2); se nenhum sobra, 409 e nada gravado (CA3).
+   * Um horário que não pode ser reservado recusa o pedido inteiro (CA5).
    */
   async create(slots: SlotRefDto[]): Promise<PurchaseDto> {
-    const holdExpiresAt = new Date(this.clock.now().getTime() + HOLD_MS);
-    const priced = await Promise.all(
-      slots.map(async ({ courtId, startsAt }) => {
-        const instant = new Date(startsAt);
-        const priceCents = await this.schedules.findPriceCents(
-          courtId,
-          weekdayOf(saoPauloDate(instant)),
-          saoPauloHour(instant),
-        );
-        if (priceCents === null) {
-          // TODO #3: a Tarefa 4 recusa o horário fora da agenda com 409 (CA5).
-          throw new Error('Horário fora da agenda da quadra.');
-        }
-        return { courtId, startsAt: instant, priceCents };
-      }),
-    );
+    const now = this.clock.now();
+    const holdExpiresAt = new Date(now.getTime() + HOLD_MS);
+    // Em sequência: a recusa aponta o primeiro horário inválido na ordem do pedido.
+    const priced: PricedSlot[] = [];
+    for (const slot of slots) priced.push(await this.priceSlot(slot, now));
     const { id, kept, totalCents } = await this.prisma.$transaction(
       async (tx) => {
         const created = await tx.purchase.create({
@@ -116,6 +131,39 @@ export class PurchasesService {
           startsAt: startsAt.toISOString(),
         })),
     };
+  }
+
+  /**
+   * O preço da agenda do horário (RN10), ou a recusa do CA5 antes de gravar
+   * qualquer coisa: quadra inexistente (404), inativa, início fora da hora cheia
+   * de São Paulo, já iniciado, fora da agenda ou bloqueado (409).
+   */
+  private async priceSlot(
+    { courtId, startsAt }: SlotRefDto,
+    now: Date,
+  ): Promise<PricedSlot> {
+    const court = await this.courts.findById(courtId);
+    if (!court) throw new NotFoundException(COURT_NOT_FOUND);
+    const instant = new Date(startsAt);
+    const date = saoPauloDate(instant);
+    const hour = saoPauloHour(instant);
+    const bookable =
+      court.isActive &&
+      saoPauloHourToInstant(date, hour).getTime() === instant.getTime() &&
+      instant.getTime() > now.getTime();
+    const priceCents = bookable
+      ? await this.schedules.findPriceCents(courtId, weekdayOf(date), hour)
+      : null;
+    if (
+      priceCents === null ||
+      (await this.blocks.listBlockedStarts(courtId, [instant])).length > 0
+    ) {
+      const when = slotDateTime.format(instant).replace(',', '');
+      throw new ConflictException(
+        `O horário ${when} da quadra ${court.name} não pode ser reservado.`,
+      );
+    }
+    return { courtId, startsAt: instant, priceCents };
   }
 
   /**
