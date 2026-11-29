@@ -193,7 +193,7 @@ da Atividade 14 ("notificação assinada por você").
   - Teste primeiro: unitário das partes puras do comando (montar o pedido assinado a partir da cobrança, recusar sem segredo ou sem Pix, não imprimir o segredo) e e2e mostrando que, com `simulatedPaidAt` gravado, um aviso assinado pelo mesmo `signWebhook` confirma a compra pelo provedor local real (sem dublê), e que sem a marca o `POST /confirm` responde `PENDING`. Falha: o comando e a marca não existem. A execução do comando contra a API no ar é demonstrada à mão.
   - Arquivos previstos: `apps/api/scripts/simular-pagamento.ts` (+ spec), `apps/api/package.json` (`pix:pagar`), `apps/api/test/webhooks.e2e-spec.ts`.
 
-- [ ] **Tarefa 10 — Esperar a confirmação e ver o código na tela**
+- [x] **Tarefa 10 — Esperar a confirmação e ver o código na tela**
   - Cobre: CA8, CA9
   - Teste primeiro: specs de componente com timers falsos:
     - com o Pix na tela aparecem a mensagem e o **Conferir pagamento**;

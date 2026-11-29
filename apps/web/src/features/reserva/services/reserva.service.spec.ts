@@ -1,14 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, NetworkError, apiPost } from '@/api/client'
-import { CheckoutError, checkout } from './reserva.service'
+import { ApiError, NetworkError, apiGet, apiPost } from '@/api/client'
+import {
+  CheckoutError,
+  PaymentError,
+  checkout,
+  confirmPayment,
+  getCancelCode,
+  getPurchaseStatus,
+} from './reserva.service'
 
 vi.mock('@/api/client', async (importOriginal) => {
   // O client exige `VITE_API_URL` ao ser carregado; o endereço não importa, nada sai daqui.
   vi.stubEnv('VITE_API_URL', 'http://api.test')
   const actual = await importOriginal<typeof import('@/api/client')>()
-  return { ...actual, apiPost: vi.fn<typeof apiPost>() }
+  return { ...actual, apiGet: vi.fn<typeof apiGet>(), apiPost: vi.fn<typeof apiPost>() }
 })
 
+const apiGetMock = vi.mocked(apiGet)
 const apiPostMock = vi.mocked(apiPost)
 
 const PIX = {
@@ -87,5 +95,75 @@ describe('reserva.service checkout', () => {
 
     expect(error.message).toBe('Não foi possível conectar ao servidor.')
     expect(error.fields).toEqual({})
+  })
+})
+
+const STATUS = {
+  status: 'PENDING',
+  totalCents: 8000,
+  slots: [{ courtId: 'q1', startsAt: '2026-11-22T11:00:00.000Z', priceCents: 8000 }],
+}
+const CODE = 'ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2-34567'
+
+describe('reserva.service da espera do pagamento (CA8, CA9)', () => {
+  afterEach(() => {
+    apiGetMock.mockReset()
+    apiPostMock.mockReset()
+  })
+
+  it('getPurchaseStatus lê GET /purchases/:id', async () => {
+    apiGetMock.mockResolvedValue(STATUS)
+
+    await expect(getPurchaseStatus('p1')).resolves.toEqual(STATUS)
+    expect(apiGetMock).toHaveBeenCalledWith('/purchases/p1')
+  })
+
+  it('getPurchaseStatus: a falha de rede vira PaymentError', async () => {
+    apiGetMock.mockRejectedValue(new NetworkError(new TypeError('fetch failed')))
+
+    await expect(getPurchaseStatus('p1')).rejects.toBeInstanceOf(PaymentError)
+  })
+
+  it('confirmPayment manda POST /purchases/:id/confirm sem corpo e devolve a situação', async () => {
+    apiPostMock.mockResolvedValue({ ...STATUS, status: 'CONFIRMED', cancelCode: CODE })
+
+    await expect(confirmPayment('p1')).resolves.toEqual({
+      ...STATUS,
+      status: 'CONFIRMED',
+      cancelCode: CODE,
+    })
+    expect(apiPostMock).toHaveBeenCalledWith('/purchases/p1/confirm', {})
+  })
+
+  it.each([
+    [409, 'Esta compra não está aguardando pagamento.'],
+    [429, 'Muitas tentativas. Aguarde um minuto e tente de novo.'],
+    [502, 'Não foi possível conferir o pagamento agora. Tente de novo.'],
+  ])('confirmPayment: o %i vira PaymentError com a mensagem da API', async (status, message) => {
+    apiPostMock.mockRejectedValue(new ApiError(status, message))
+
+    const error = await confirmPayment('p1').catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(PaymentError)
+    expect((error as PaymentError).message).toBe(message)
+  })
+
+  it('getCancelCode pede POST /purchases/:id/cancel-code e devolve o código', async () => {
+    apiPostMock.mockResolvedValue({ cancelCode: CODE })
+
+    await expect(getCancelCode('p1')).resolves.toBe(CODE)
+    expect(apiPostMock).toHaveBeenCalledWith('/purchases/p1/cancel-code', {})
+  })
+
+  it('getCancelCode: o 410 (já entregue) devolve undefined, sem erro', async () => {
+    apiPostMock.mockRejectedValue(new ApiError(410, 'O código de cancelamento já foi entregue.'))
+
+    await expect(getCancelCode('p1')).resolves.toBeUndefined()
+  })
+
+  it('getCancelCode: outra falha vira PaymentError', async () => {
+    apiPostMock.mockRejectedValue(new NetworkError(new TypeError('fetch failed')))
+
+    await expect(getCancelCode('p1')).rejects.toBeInstanceOf(PaymentError)
   })
 })

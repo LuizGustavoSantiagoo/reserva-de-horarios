@@ -3,18 +3,33 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { usePurchase } from '@/shared/composables/usePurchase'
 import type { HeldPurchase } from '@/shared/composables/usePurchase'
-import { CheckoutError, checkout } from '../services/reserva.service'
-import type { Pix } from '../services/reserva.service'
+import {
+  CheckoutError,
+  checkout,
+  confirmPayment,
+  getCancelCode,
+  getPurchaseStatus,
+} from '../services/reserva.service'
+import type { Pix, PurchaseStatus } from '../services/reserva.service'
 import ReservaPage from './ReservaPage.vue'
 
 vi.mock('../services/reserva.service', async (importOriginal) => {
   // O client exige `VITE_API_URL` ao ser carregado; nada sai daqui. O `CheckoutError` é o real.
   vi.stubEnv('VITE_API_URL', 'http://api.test')
   const actual = await importOriginal<typeof import('../services/reserva.service')>()
-  return { ...actual, checkout: vi.fn<typeof checkout>() }
+  return {
+    ...actual,
+    checkout: vi.fn<typeof checkout>(),
+    getPurchaseStatus: vi.fn<typeof getPurchaseStatus>(),
+    confirmPayment: vi.fn<typeof confirmPayment>(),
+    getCancelCode: vi.fn<typeof getCancelCode>(),
+  }
 })
 
 const checkoutMock = vi.mocked(checkout)
+const statusMock = vi.mocked(getPurchaseStatus)
+const confirmMock = vi.mocked(confirmPayment)
+const cancelCodeMock = vi.mocked(getCancelCode)
 
 const NOW = '2026-11-22T10:00:00.000Z'
 
@@ -57,15 +72,22 @@ async function mountReserva() {
 
 describe('ReservaPage', () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.useFakeTimers({
+      toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+    })
     vi.setSystemTime(new Date(NOW))
     const handoff = usePurchase()
     handoff.purchase.value = PURCHASE
     handoff.courtNames.value = { q1: 'Quadra 1', q2: 'Quadra 2' }
+    // Com o Pix na tela, a espera consulta a compra; por padrão ela segue aguardando.
+    statusMock.mockResolvedValue({ status: 'PENDING', totalCents: 17500, slots: PURCHASE.slots })
   })
 
   afterEach(() => {
     checkoutMock.mockReset()
+    statusMock.mockReset()
+    confirmMock.mockReset()
+    cancelCodeMock.mockReset()
     vi.useRealTimers()
     const handoff = usePurchase()
     handoff.purchase.value = undefined
@@ -359,6 +381,83 @@ describe('ReservaPage', () => {
       expect(router.currentRoute.value.name).toBe('grade')
       expect(usePurchase().notice.value).toBe(EXPIRED_HOLD)
       expect(usePurchase().purchase.value).toBeUndefined()
+    })
+  })
+
+  describe('espera e confirmação do pagamento (CA8, CA9)', () => {
+    const CODE = 'ABCDE-FGHJK-LMNPQ-RSTUV-WXYZ2-34567'
+    // Só o primeiro horário foi confirmado: a confirmação mostra o que a API devolveu.
+    const CONFIRMED: PurchaseStatus = {
+      status: 'CONFIRMED',
+      totalCents: 8000,
+      slots: [PURCHASE.slots[0]!],
+    }
+
+    async function showPix() {
+      checkoutMock.mockResolvedValue(PIX)
+      const mounted = await mountReserva()
+      await mounted.wrapper.get('input[type="email"]').setValue('maria@exemplo.com')
+      await mounted.wrapper.get('input[type="tel"]').setValue('11988887777')
+      await mounted.wrapper.get('form').trigger('submit')
+      await flushPromises()
+      return mounted
+    }
+
+    it('com o Pix na tela, mostra a espera com o Conferir pagamento', async () => {
+      const { wrapper } = await showPix()
+
+      expect(wrapper.find('[data-test="pix-code"]').exists()).toBe(true)
+      expect(wrapper.get('[data-test="confirm-payment"]').text()).toBe('Conferir pagamento')
+      expect(wrapper.text()).toContain(
+        'Se a confirmação estiver demorando, use o botão para conferir.',
+      )
+    })
+
+    it('em CONFIRMED pela consulta, troca o Pix pela confirmação com os horários e o código', async () => {
+      statusMock.mockResolvedValue(CONFIRMED)
+      cancelCodeMock.mockResolvedValue(CODE)
+      const { wrapper } = await showPix()
+
+      vi.advanceTimersByTime(5000)
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="pix-code"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="confirm-payment"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="held-slot"]').exists()).toBe(false)
+      expect(wrapper.find('[data-test="excluded"]').exists()).toBe(false)
+      const slots = wrapper.findAll('[data-test="confirmed-slot"]')
+      expect(slots).toHaveLength(1)
+      expect(slots[0]?.text()).toContain('Quadra 1')
+      expect(slots[0]?.text()).toContain('22 de novembro')
+      expect(slots[0]?.text()).toContain('08:00')
+      expect(wrapper.get('[data-test="cancel-code"]').text()).toBe(CODE)
+      // A compra sai da memória: o código não fica guardado em lugar nenhum além da tela.
+      expect(usePurchase().purchase.value).toBeUndefined()
+    })
+
+    it('em CONFIRMED pelo botão, com o código na resposta, mostra a confirmação', async () => {
+      confirmMock.mockResolvedValue({ ...CONFIRMED, cancelCode: CODE })
+      const { wrapper } = await showPix()
+
+      await wrapper.get('[data-test="confirm-payment"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.get('[data-test="cancel-code"]').text()).toBe(CODE)
+      expect(cancelCodeMock).not.toHaveBeenCalled()
+    })
+
+    it('com o código já entregue (410), mostra a confirmação sem o código', async () => {
+      confirmMock.mockResolvedValue(CONFIRMED)
+      cancelCodeMock.mockResolvedValue(undefined)
+      const { wrapper } = await showPix()
+
+      await wrapper.get('[data-test="confirm-payment"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.findAll('[data-test="confirmed-slot"]')).toHaveLength(1)
+      expect(wrapper.get('[data-test="cancel-code-gone"]').text()).toContain(
+        'não pode ser exibido de novo',
+      )
     })
   })
 })
