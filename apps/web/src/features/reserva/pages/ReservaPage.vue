@@ -3,6 +3,9 @@ import { computed, onMounted, onUnmounted, ref, useId } from 'vue'
 import { useRouter } from 'vue-router'
 import { usePurchase } from '@/shared/composables/usePurchase'
 import type { SlotRef } from '@/shared/composables/usePurchase'
+import PixPanel from '@/shared/components/PixPanel.vue'
+import { CheckoutError, checkout } from '../services/reserva.service'
+import type { CheckoutField, Pix } from '../services/reserva.service'
 
 const EXPIRED_NOTICE = 'O prazo de 3 minutos acabou e os horários foram liberados.'
 
@@ -15,6 +18,55 @@ const emailId = useId()
 const phoneId = useId()
 const email = ref('')
 const phone = ref('')
+const submitting = ref(false)
+const fieldErrors = ref<Partial<Record<CheckoutField, string>>>({})
+const errorMessage = ref<string>()
+// O Pix gerado: com ele na tela, a compra já é `PENDING` e vale a validade dele (15 min, RN03).
+const pix = ref<Pix>()
+
+const MAX_EMAIL_LENGTH = 254
+// Mesmas regras e mensagens do `CheckoutDto` da API; a API continua sendo quem decide.
+function validate(): Partial<Record<CheckoutField, string>> {
+  const errors: Partial<Record<CheckoutField, string>> = {}
+  const trimmedEmail = email.value.trim()
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) errors.email = 'Informe um e-mail válido.'
+  else if (trimmedEmail.length > MAX_EMAIL_LENGTH)
+    errors.email = `O e-mail deve ter no máximo ${MAX_EMAIL_LENGTH} caracteres.`
+  const digits = phone.value.replace(/[\s()-]/g, '').replace(/^\+55/, '')
+  if (!/^\d{10,11}$/.test(digits)) errors.phone = 'Informe o telefone com DDD (10 ou 11 dígitos).'
+  return errors
+}
+
+// Volta à grade com o aviso, esquecendo a compra (fim dos 3 minutos ou `409` do checkout).
+function backToGrade(notice: string): void {
+  clearInterval(timer)
+  handoff.purchase.value = undefined
+  handoff.notice.value = notice
+  void router.replace({ name: 'grade' })
+}
+
+async function submit(): Promise<void> {
+  if (!purchase || submitting.value) return
+  errorMessage.value = undefined
+  fieldErrors.value = validate()
+  if (fieldErrors.value.email || fieldErrors.value.phone) return
+  submitting.value = true
+  try {
+    pix.value = await checkout(purchase.id, email.value, phone.value)
+    clearInterval(timer)
+  } catch (error) {
+    if (!(error instanceof CheckoutError)) throw error
+    if (error.expired) {
+      backToGrade(error.message)
+      return
+    }
+    fieldErrors.value = error.fields
+    // Sem campo apontado (`502`, rede), a mensagem vai acima do botão e dá para tentar de novo.
+    if (!error.fields.email && !error.fields.phone) errorMessage.value = error.message
+  } finally {
+    submitting.value = false
+  }
+}
 
 // O dia e a hora são os da arena, não os do aparelho.
 const slotFormat = new Intl.DateTimeFormat('pt-BR', {
@@ -46,14 +98,12 @@ const countdown = computed(() => {
 
 let timer: ReturnType<typeof setInterval> | undefined
 
-// Fim dos 3 minutos sem Pix (CA18): esquece a compra e leva à grade com o aviso.
+// Fim dos 3 minutos sem Pix (CA18): esquece a compra e leva à grade com o aviso. Com o Pix
+// sendo gerado, espera a resposta: quem decide o prazo é o servidor (o `409` também volta).
 function tick(): void {
   remainingMs.value = Math.max(0, expiresAtMs - Date.now())
-  if (remainingMs.value > 0) return
-  clearInterval(timer)
-  handoff.purchase.value = undefined
-  handoff.notice.value = EXPIRED_NOTICE
-  void router.replace({ name: 'grade' })
+  if (remainingMs.value > 0 || submitting.value) return
+  backToGrade(EXPIRED_NOTICE)
 }
 
 onMounted(() => {
@@ -75,7 +125,7 @@ onUnmounted(() => {
     <header class="flex flex-col gap-sm">
       <p class="text-legenda text-texto-suave uppercase">Reserve seu jogo</p>
       <h1 class="text-titulo-pagina">Seus horários</h1>
-      <p role="timer" class="text-corpo text-texto">
+      <p v-if="!pix" role="timer" class="text-corpo text-texto">
         Os horários ficam guardados por
         <span class="font-semibold">{{ countdown }}</span>
       </p>
@@ -122,12 +172,20 @@ onUnmounted(() => {
         </li>
       </ul>
     </section>
-    <!-- Só os campos e o botão: a validação, o envio e o Pix chegam com a Tarefa 10 (CA19, CA20). -->
+    <PixPanel
+      v-if="pix"
+      :pix-qr-code="pix.pixQrCode"
+      :pix-qr-code-base64="pix.pixQrCodeBase64"
+      :total-cents="pix.totalCents"
+      :expires-at="pix.expiresAt"
+    />
+    <!-- A tela valida antes de enviar (CA19), sem a mensagem do navegador; a API valida de novo. -->
     <form
+      v-else
       novalidate
       aria-label="Seus dados"
       class="flex flex-col gap-lg rounded-xl border border-desabilitado bg-superficie p-lg sm:p-xl"
-      @submit.prevent
+      @submit.prevent="submit"
     >
       <div class="flex flex-col gap-sm">
         <label :for="emailId" class="text-corpo">E-mail</label>
@@ -136,8 +194,13 @@ onUnmounted(() => {
           v-model="email"
           type="email"
           autocomplete="email"
+          :aria-invalid="fieldErrors.email ? true : undefined"
+          :aria-describedby="fieldErrors.email ? `${emailId}-erro` : undefined"
           class="h-11 w-full rounded-lg border border-desabilitado bg-superficie px-md text-corpo text-texto focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primaria-escura"
         />
+        <p v-if="fieldErrors.email" :id="`${emailId}-erro`" class="text-legenda text-perigo">
+          {{ fieldErrors.email }}
+        </p>
       </div>
       <div class="flex flex-col gap-sm">
         <label :for="phoneId" class="text-corpo">Telefone</label>
@@ -146,14 +209,30 @@ onUnmounted(() => {
           v-model="phone"
           type="tel"
           autocomplete="tel"
+          :aria-invalid="fieldErrors.phone ? true : undefined"
+          :aria-describedby="fieldErrors.phone ? `${phoneId}-erro` : undefined"
           class="h-11 w-full rounded-lg border border-desabilitado bg-superficie px-md text-corpo text-texto focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primaria-escura"
         />
+        <p v-if="fieldErrors.phone" :id="`${phoneId}-erro`" class="text-legenda text-perigo">
+          {{ fieldErrors.phone }}
+        </p>
       </div>
+      <p v-if="errorMessage" role="alert" class="text-legenda text-perigo">
+        {{ errorMessage }}
+      </p>
+      <!-- Estado "carregando" dos tokens: fundo normal, indicador, rótulo da ação, inerte. -->
       <button
         type="submit"
-        class="flex h-11 items-center justify-center rounded-lg bg-primaria px-lg text-corpo font-semibold text-texto hover:bg-primaria-escura hover:text-superficie focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primaria-escura"
+        :disabled="submitting"
+        :aria-busy="submitting"
+        class="flex h-11 items-center justify-center gap-sm rounded-lg bg-primaria px-lg text-corpo font-semibold text-texto focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primaria-escura enabled:hover:bg-primaria-escura enabled:hover:text-superficie disabled:cursor-progress"
       >
-        Gerar Pix
+        <span
+          v-if="submitting"
+          aria-hidden="true"
+          class="size-4 animate-spin rounded-full border-2 border-texto border-t-transparent"
+        />
+        {{ submitting ? 'Gerando o Pix…' : 'Gerar Pix' }}
       </button>
     </form>
   </div>

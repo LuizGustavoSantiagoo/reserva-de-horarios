@@ -1,9 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { usePurchase } from '@/shared/composables/usePurchase'
 import type { HeldPurchase } from '@/shared/composables/usePurchase'
+import { CheckoutError, checkout } from '../services/reserva.service'
+import type { Pix } from '../services/reserva.service'
 import ReservaPage from './ReservaPage.vue'
+
+vi.mock('../services/reserva.service', async (importOriginal) => {
+  // O client exige `VITE_API_URL` ao ser carregado; nada sai daqui. O `CheckoutError` é o real.
+  vi.stubEnv('VITE_API_URL', 'http://api.test')
+  const actual = await importOriginal<typeof import('../services/reserva.service')>()
+  return { ...actual, checkout: vi.fn<typeof checkout>() }
+})
+
+const checkoutMock = vi.mocked(checkout)
 
 const NOW = '2026-11-22T10:00:00.000Z'
 
@@ -18,6 +29,17 @@ const PURCHASE: HeldPurchase = {
   ],
   excluded: [{ courtId: 'q2', startsAt: '2026-11-23T23:00:00.000Z' }],
 }
+
+const PIX: Pix = {
+  purchaseId: 'p1',
+  totalCents: 17500,
+  expiresAt: '2026-11-22T10:15:00.000Z',
+  pixQrCode: '00020126-pix-fake-p1',
+  pixQrCodeBase64: 'iVBORw0KGgo=',
+}
+
+const EXPIRED_HOLD = 'O prazo da pré-reserva acabou. Escolha os horários de novo.'
+const PIX_FAILED = 'Não foi possível gerar o Pix agora. Tente de novo.'
 
 async function mountReserva() {
   const router = createRouter({
@@ -43,6 +65,7 @@ describe('ReservaPage', () => {
   })
 
   afterEach(() => {
+    checkoutMock.mockReset()
     vi.useRealTimers()
     const handoff = usePurchase()
     handoff.purchase.value = undefined
@@ -157,5 +180,185 @@ describe('ReservaPage', () => {
 
     expect(router.currentRoute.value.name).toBe('grade')
     expect(usePurchase().notice.value).toBeUndefined()
+  })
+  describe('e-mail e telefone (CA19)', () => {
+    async function submit(wrapper: VueWrapper, email: string, phone: string) {
+      await wrapper.get('input[type="email"]').setValue(email)
+      await wrapper.get('input[type="tel"]').setValue(phone)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+    }
+
+    function fieldError(wrapper: VueWrapper, type: 'email' | 'tel') {
+      const input = wrapper.get(`input[type="${type}"]`)
+      const describedBy = input.attributes('aria-describedby')
+      return {
+        invalid: input.attributes('aria-invalid'),
+        message: describedBy ? wrapper.get(`[id="${describedBy}"]`).text() : undefined,
+      }
+    }
+
+    it('e-mail inválido mostra o erro no campo, sem chamar a API, e fica na tela', async () => {
+      const { wrapper, router } = await mountReserva()
+
+      await submit(wrapper, 'maria@', '(11) 98888-7777')
+
+      expect(fieldError(wrapper, 'email')).toEqual({
+        invalid: 'true',
+        message: 'Informe um e-mail válido.',
+      })
+      expect(fieldError(wrapper, 'tel').invalid).toBeUndefined()
+      expect(checkoutMock).not.toHaveBeenCalled()
+      expect(router.currentRoute.value.name).toBe('reserva')
+    })
+
+    it('e-mail em branco ou com mais de 254 caracteres mostra o erro no campo', async () => {
+      const { wrapper } = await mountReserva()
+
+      await submit(wrapper, '   ', '11988887777')
+      expect(fieldError(wrapper, 'email').message).toBe('Informe um e-mail válido.')
+
+      await submit(wrapper, `${'a'.repeat(250)}@x.com`, '11988887777')
+      expect(fieldError(wrapper, 'email').message).toBe(
+        'O e-mail deve ter no máximo 254 caracteres.',
+      )
+      expect(checkoutMock).not.toHaveBeenCalled()
+    })
+
+    it('telefone sem 10 ou 11 dígitos mostra o erro no campo, sem chamar a API', async () => {
+      const { wrapper } = await mountReserva()
+
+      await submit(wrapper, 'maria@exemplo.com', '+55 (11) 9888-777')
+
+      expect(fieldError(wrapper, 'tel')).toEqual({
+        invalid: 'true',
+        message: 'Informe o telefone com DDD (10 ou 11 dígitos).',
+      })
+      expect(checkoutMock).not.toHaveBeenCalled()
+    })
+
+    it('o erro de campo do fields da API aparece junto do campo, e fica na tela', async () => {
+      checkoutMock.mockRejectedValue(
+        new CheckoutError('Dados inválidos.', { fields: { email: 'Informe um e-mail válido.' } }),
+      )
+      const { wrapper, router } = await mountReserva()
+
+      await submit(wrapper, 'maria@exemplo.com', '11988887777')
+
+      expect(fieldError(wrapper, 'email')).toEqual({
+        invalid: 'true',
+        message: 'Informe um e-mail válido.',
+      })
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(router.currentRoute.value.name).toBe('reserva')
+    })
+  })
+
+  describe('Gerar Pix (CA20)', () => {
+    async function fillAndSubmit(wrapper: VueWrapper) {
+      await wrapper.get('input[type="email"]').setValue('maria@exemplo.com')
+      await wrapper.get('input[type="tel"]').setValue('+55 (11) 98888-7777')
+      await wrapper.get('form').trigger('submit')
+    }
+
+    it('fica desabilitado enquanto a requisição está em andamento e não envia duas vezes', async () => {
+      let resolve!: (pix: Pix) => void
+      checkoutMock.mockReturnValue(new Promise<Pix>((r) => (resolve = r)))
+      const { wrapper } = await mountReserva()
+
+      await fillAndSubmit(wrapper)
+
+      const button = wrapper.get('button[type="submit"]')
+      expect(button.attributes('disabled')).toBeDefined()
+      expect(button.text()).toBe('Gerando o Pix…')
+      await wrapper.get('form').trigger('submit')
+      expect(checkoutMock).toHaveBeenCalledTimes(1)
+      expect(checkoutMock).toHaveBeenCalledWith('p1', 'maria@exemplo.com', '+55 (11) 98888-7777')
+
+      resolve(PIX)
+      await flushPromises()
+      expect(wrapper.find('[data-test="pix-code"]').exists()).toBe(true)
+    })
+
+    it('com a resposta, mostra o QR, o copia e cola com Copiar, o total e a validade', async () => {
+      checkoutMock.mockResolvedValue(PIX)
+      const { wrapper } = await mountReserva()
+
+      await fillAndSubmit(wrapper)
+      await flushPromises()
+
+      expect(wrapper.get('img').attributes('src')).toBe('data:image/png;base64,iVBORw0KGgo=')
+      expect(wrapper.get('[data-test="pix-code"]').text()).toBe('00020126-pix-fake-p1')
+      expect(wrapper.get('[data-test="pix-copy"]').text()).toBe('Copiar')
+      expect(wrapper.get('[data-test="pix-total"]').text()).toMatch(/R\$\s175,00/)
+      expect(wrapper.get('[data-test="pix-validity"]').text()).toContain('15 minutos')
+      // O formulário e o contador dos 3 minutos saem: vale a validade do Pix.
+      expect(wrapper.find('form').exists()).toBe(false)
+      expect(wrapper.find('[role="timer"]').exists()).toBe(false)
+    })
+
+    it('com o Pix na tela, o fim dos 3 minutos não leva de volta à grade', async () => {
+      checkoutMock.mockResolvedValue(PIX)
+      const { wrapper, router } = await mountReserva()
+      await fillAndSubmit(wrapper)
+      await flushPromises()
+
+      vi.advanceTimersByTime(181_000)
+      await flushPromises()
+
+      expect(router.currentRoute.value.name).toBe('reserva')
+      expect(usePurchase().notice.value).toBeUndefined()
+      expect(wrapper.find('[data-test="pix-code"]').exists()).toBe(true)
+    })
+
+    it('o fim dos 3 minutos durante o envio espera a resposta da API', async () => {
+      let resolve!: (pix: Pix) => void
+      checkoutMock.mockReturnValue(new Promise<Pix>((r) => (resolve = r)))
+      const { wrapper, router } = await mountReserva()
+      await fillAndSubmit(wrapper)
+
+      vi.advanceTimersByTime(181_000)
+      await flushPromises()
+      expect(router.currentRoute.value.name).toBe('reserva')
+
+      resolve(PIX)
+      await flushPromises()
+      vi.advanceTimersByTime(2000)
+      await flushPromises()
+      expect(router.currentRoute.value.name).toBe('reserva')
+      expect(wrapper.find('[data-test="pix-code"]').exists()).toBe(true)
+    })
+
+    it('com 502, mostra a mensagem e reabilita o botão para tentar de novo (CA12)', async () => {
+      checkoutMock.mockRejectedValueOnce(new CheckoutError(PIX_FAILED))
+      const { wrapper, router } = await mountReserva()
+
+      await fillAndSubmit(wrapper)
+      await flushPromises()
+
+      expect(wrapper.get('[role="alert"]').text()).toBe(PIX_FAILED)
+      const button = wrapper.get('button[type="submit"]')
+      expect(button.attributes('disabled')).toBeUndefined()
+      expect(button.text()).toBe('Gerar Pix')
+      expect(router.currentRoute.value.name).toBe('reserva')
+
+      checkoutMock.mockResolvedValueOnce(PIX)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(checkoutMock).toHaveBeenCalledTimes(2)
+      expect(wrapper.find('[data-test="pix-code"]').exists()).toBe(true)
+    })
+
+    it('com 409 (prazo acabou), volta à grade com a mensagem e esquece a compra', async () => {
+      checkoutMock.mockRejectedValue(new CheckoutError(EXPIRED_HOLD, { expired: true }))
+      const { wrapper, router } = await mountReserva()
+
+      await fillAndSubmit(wrapper)
+      await flushPromises()
+
+      expect(router.currentRoute.value.name).toBe('grade')
+      expect(usePurchase().notice.value).toBe(EXPIRED_HOLD)
+      expect(usePurchase().purchase.value).toBeUndefined()
+    })
   })
 })

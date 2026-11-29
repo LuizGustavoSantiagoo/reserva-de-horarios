@@ -154,7 +154,7 @@ o nome). Os testes não a definem, então rodam com o fake.
     - contador em zero (timers falsos) volta à grade com o aviso.
   - Arquivos previstos: `apps/web/src/features/grade/` (`composables/useSlotSelection.ts`, `GradePage.vue`, `SlotItem.vue` + specs), `apps/web/src/features/reserva/` (`pages/ReservaPage.vue`, `services/reserva.service.ts`, `composables/usePurchase.ts` + specs), `apps/web/src/router/index.ts`.
 
-- [ ] **Tarefa 10 — Informar e-mail e telefone e ver o Pix**
+- [x] **Tarefa 10 — Informar e-mail e telefone e ver o Pix**
   - Cobre: CA19, CA20
   - Teste primeiro: specs de componente:
     - e-mail/telefone inválidos mostram o erro no campo (da tela e do `fields` da API);
