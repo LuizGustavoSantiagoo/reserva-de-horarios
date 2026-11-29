@@ -13,7 +13,7 @@ export interface ReservationSeed {
   startsAt: Date;
   status: ReservationStatus;
   holdExpiresAt: Date;
-  customerName?: string;
+  customerEmail?: string;
   customerPhone?: string;
 }
 
@@ -25,7 +25,7 @@ export async function createReservation(
 ): Promise<void> {
   await prisma.purchase.create({
     data: {
-      customerName: seed.customerName,
+      customerEmail: seed.customerEmail,
       customerPhone: seed.customerPhone,
       status: seed.status,
       totalCents: 8000,

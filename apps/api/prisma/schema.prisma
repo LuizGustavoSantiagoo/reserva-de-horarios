@@ -22,6 +22,12 @@ enum ReservationStatus {
   CANCELLED
 }
 
+// Aprovação e recusa chegam com a US03 (#4).
+enum PaymentStatus {
+  CREATED
+  PENDING
+}
+
 model Arena {
   id      String  @id @default(uuid()) @db.Uuid
   name    String
@@ -62,7 +68,7 @@ model Block {
 
 model Purchase {
   id             String            @id @default(uuid()) @db.Uuid
-  customerName   String?
+  customerEmail  String?
   customerPhone  String?
   status         ReservationStatus
   totalCents     Int
@@ -70,6 +76,7 @@ model Purchase {
   holdExpiresAt  DateTime          @db.Timestamptz
   createdAt      DateTime          @default(now()) @db.Timestamptz
   reservations   Reservation[]
+  payment        Payment?
 }
 
 model Reservation {
@@ -85,6 +92,24 @@ model Reservation {
   court        Court             @relation(fields: [courtId], references: [id])
 
   @@unique([courtId, startsAt], where: raw("status IN ('HELD', 'PENDING', 'CONFIRMED')"))
+}
+
+model Payment {
+  // O id é a chave de idempotência da cobrança no gateway.
+  id               String        @id @default(uuid()) @db.Uuid
+  purchaseId       String        @unique @db.Uuid
+  provider         String
+  providerChargeId String?       @unique
+  amountCents      Int
+  status           PaymentStatus
+  pixQrCode        String?
+  pixQrCodeBase64  String?
+  // Validade do sistema (15 min, RN03), não a do gateway.
+  expiresAt        DateTime?     @db.Timestamptz
+  paidAt           DateTime?     @db.Timestamptz
+  isLate           Boolean       @default(false)
+  createdAt        DateTime      @default(now()) @db.Timestamptz
+  purchase         Purchase      @relation(fields: [purchaseId], references: [id])
 }
 
 model AdminUser {

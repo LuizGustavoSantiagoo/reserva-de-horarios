@@ -12,7 +12,7 @@ import { CourtsService } from '../courts/courts.service.js';
 import { PurchasesService } from '../purchases/purchases.service.js';
 import { SchedulesService } from '../schedules/schedules.service.js';
 import type { SlotDto, SlotGridDto } from './dto/slot-grid.dto.js';
-import { firstName } from './first-name.js';
+import { emailLocalPart } from './email-local-part.js';
 import {
   saoPauloDate,
   saoPauloHourToInstant,
@@ -103,9 +103,9 @@ export class SlotsService {
             now,
           ),
         };
-        // Só o horário reservado mostra quem reservou, e só o primeiro nome (CA4).
-        if (slot.status === 'RESERVED' && reservation?.customerName) {
-          slot.firstName = firstName(reservation.customerName);
+        // Só o horário reservado mostra quem reservou, e só o e-mail até o @ (CA15).
+        if (slot.status === 'RESERVED' && reservation?.customerEmail) {
+          slot.reservedBy = emailLocalPart(reservation.customerEmail);
         }
         return slot;
       }),

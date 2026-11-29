@@ -349,7 +349,7 @@ describe('grade pública (e2e)', () => {
           startsAt: at(8),
           status: 'CONFIRMED',
           holdExpiresAt: EXPIRED_DEADLINE,
-          customerName: '  maria  da Silva ',
+          customerEmail: 'maria.silva@x.com',
           customerPhone: MARIA_PHONE,
         });
         // 9h: pré-reserva com os 3 minutos vencidos, ainda HELD no banco (CA7).
@@ -365,7 +365,7 @@ describe('grade pública (e2e)', () => {
           startsAt: at(10),
           status: 'PENDING',
           holdExpiresAt: EXPIRED_DEADLINE,
-          customerName: 'Pedro Alves',
+          customerEmail: 'pedro.alves@y.com',
           customerPhone: PEDRO_PHONE,
         });
         // 11h: já marcada como expirada; 12h: cancelada.
@@ -380,7 +380,7 @@ describe('grade pública (e2e)', () => {
           startsAt: at(12),
           status: 'CANCELLED',
           holdExpiresAt: EXPIRED_DEADLINE,
-          customerName: 'Bruno Lima',
+          customerEmail: 'bruno.lima@z.com',
           customerPhone: '31900000000',
         });
         // 13h: uma expirada e, depois dela, uma pré-reserva nova no mesmo horário.
@@ -398,7 +398,7 @@ describe('grade pública (e2e)', () => {
         });
       });
 
-      it('mostra reservado só com o primeiro nome, em reserva sem nome mesmo com o prazo vencido, e livre o que expirou ou foi cancelado', async () => {
+      it('mostra reservado só com a parte do e-mail antes do @, em reserva sem ela mesmo com o prazo vencido, e livre o que expirou ou foi cancelado', async () => {
         const response = await request(app.getHttpServer())
           .get(`/courts/${reservedCourt}/slots`)
           .expect(200);
@@ -409,16 +409,16 @@ describe('grade pública (e2e)', () => {
           }
         ).data.slots;
         expect(
-          slots.map(({ startsAt, status, firstName }) => ({
+          slots.map(({ startsAt, status, reservedBy }) => ({
             startsAt,
             status,
-            firstName,
+            reservedBy,
           })),
         ).toEqual([
           {
             startsAt: at(8).toISOString(),
             status: 'RESERVED',
-            firstName: 'Maria',
+            reservedBy: 'maria.silva',
           },
           { startsAt: at(9).toISOString(), status: 'HELD' },
           { startsAt: at(10).toISOString(), status: 'HELD' },
@@ -426,11 +426,11 @@ describe('grade pública (e2e)', () => {
           { startsAt: at(12).toISOString(), status: 'FREE' },
           { startsAt: at(13).toISOString(), status: 'HELD' },
         ]);
-        // `firstName` só existe no horário reservado.
-        expect(slots.filter((slot) => 'firstName' in slot)).toHaveLength(1);
+        // `reservedBy` só existe no horário reservado.
+        expect(slots.filter((slot) => 'reservedBy' in slot)).toHaveLength(1);
       });
 
-      it('às 11h de São Paulo, o que já começou livre ou em reserva fica indisponível e o reservado continua com o primeiro nome', async () => {
+      it('às 11h de São Paulo, o que já começou livre ou em reserva fica indisponível e o reservado continua com a parte do e-mail', async () => {
         now = at(11);
 
         const response = await request(app.getHttpServer())
@@ -443,16 +443,16 @@ describe('grade pública (e2e)', () => {
           }
         ).data.slots;
         expect(
-          slots.map(({ startsAt, status, firstName }) => ({
+          slots.map(({ startsAt, status, reservedBy }) => ({
             startsAt,
             status,
-            firstName,
+            reservedBy,
           })),
         ).toEqual([
           {
             startsAt: at(8).toISOString(),
             status: 'RESERVED',
-            firstName: 'Maria',
+            reservedBy: 'maria.silva',
           },
           // 9h HELD e 10h PENDING já começaram.
           { startsAt: at(9).toISOString(), status: 'UNAVAILABLE' },
@@ -464,22 +464,21 @@ describe('grade pública (e2e)', () => {
         ]);
       });
 
-      it('a resposta pública nunca contém telefone, nome completo nem o nome de quem não confirmou', async () => {
+      it('a resposta pública nunca contém telefone, e-mail inteiro nem o e-mail de quem não confirmou', async () => {
         const response = await request(app.getHttpServer())
           .get(`/courts/${reservedCourt}/slots`)
           .expect(200);
 
         const body = JSON.stringify(response.body);
-        expect(body).toContain('Maria');
+        expect(body).toContain('maria.silva');
         for (const secret of [
           MARIA_PHONE,
           PEDRO_PHONE,
           '31900000000',
-          'Silva',
-          'maria  da',
-          'Pedro',
-          'Alves',
-          'Bruno',
+          '@',
+          'x.com',
+          'pedro',
+          'bruno',
         ]) {
           expect(body).not.toContain(secret);
         }

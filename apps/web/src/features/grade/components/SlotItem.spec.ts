@@ -34,20 +34,21 @@ describe('SlotItem', () => {
     expect(wrapper.text()).toContain('bloqueado')
   })
 
-  it('mostra "reservado · Maria" no horário com reserva confirmada', () => {
+  it('mostra "Reservado" e, embaixo, a parte do e-mail de quem reservou', () => {
     const wrapper = mount(SlotItem, {
       props: {
         item: {
           startsAt: '2026-11-22T13:00:00.000Z',
           endsAt: '2026-11-22T14:00:00.000Z',
           status: 'RESERVED',
-          firstName: 'Maria',
+          reservedBy: 'joao.silva',
         },
       },
     })
 
     expect(wrapper.text()).toContain('10:00')
-    expect(wrapper.text()).toContain('reservado · Maria')
+    expect(wrapper.get('[data-test="slot-status"]').text()).toBe('Reservado')
+    expect(wrapper.get('[data-test="slot-reserved-by"]').text()).toBe('joao.silva')
   })
 
   it('mostra "em reserva" sem nome de ninguém', () => {
@@ -112,7 +113,7 @@ describe('SlotItem', () => {
       '%s não é botão e não reage ao toque',
       async (status) => {
         const wrapper = mount(SlotItem, {
-          props: { item: { ...FREE, status, firstName: 'Maria' }, selected: false },
+          props: { item: { ...FREE, status, reservedBy: 'joao.silva' }, selected: false },
         })
 
         expect(wrapper.find('button').exists()).toBe(false)

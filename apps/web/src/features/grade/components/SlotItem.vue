@@ -10,7 +10,7 @@ const emit = defineEmits<{ toggle: [] }>()
 const LABELS: Record<SlotStatus, string> = {
   FREE: 'livre',
   HELD: 'em reserva',
-  RESERVED: 'reservado',
+  RESERVED: 'Reservado',
   BLOCKED: 'bloqueado',
   UNAVAILABLE: 'indisponível',
 }
@@ -38,12 +38,7 @@ const hourFormat = new Intl.DateTimeFormat('pt-BR', {
 const startsAt = computed(() => hourFormat.format(new Date(props.item.startsAt)))
 const endsAt = computed(() => hourFormat.format(new Date(props.item.endsAt)))
 
-// No reservado, o primeiro nome vem na segunda linha, como no protótipo.
-const label = computed(() =>
-  props.item.status === 'RESERVED' && props.item.firstName
-    ? `${LABELS.RESERVED} · ${props.item.firstName}`
-    : LABELS[props.item.status],
-)
+const label = computed(() => LABELS[props.item.status])
 </script>
 
 <template>
@@ -76,6 +71,10 @@ const label = computed(() =>
       </p>
       <p class="text-legenda">
         <span data-test="slot-status">{{ label }}</span>
+      </p>
+      <!-- No reservado, quem reservou vem embaixo, como no protótipo (CA15). -->
+      <p v-if="item.reservedBy" data-test="slot-reserved-by" class="text-legenda">
+        {{ item.reservedBy }}
       </p>
     </template>
   </li>

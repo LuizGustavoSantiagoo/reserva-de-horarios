@@ -1,7 +1,8 @@
 // Acesso da grade à API, sobre o cliente único de `src/api/` (architecture §4).
 // Os tipos espelham os DTOs do Swagger (`CourtDto`, `SlotGridDto`): o `schema.d.ts`
 // gerado pelo `npm run api:types` fica fora do Git e não existe no build do CI.
-import { ApiError, apiGet } from '@/api/client'
+import { ApiError, apiGet, apiPost } from '@/api/client'
+import type { HeldPurchase, SlotRef } from '@/shared/composables/usePurchase'
 import { GradeRefusal } from './grade-refusal'
 
 export interface Court {
@@ -15,8 +16,8 @@ export interface Slot {
   startsAt: string
   endsAt: string
   status: SlotStatus
-  /** Primeiro nome de quem reservou; só vem em `RESERVED`. */
-  firstName?: string
+  /** Parte do e-mail antes do @ de quem reservou; só vem em `RESERVED`. */
+  reservedBy?: string
 }
 
 export interface SlotGrid {
@@ -44,6 +45,15 @@ export async function getSlots(courtId: string, date?: string): Promise<SlotGrid
   } catch (error) {
     throw toRefusal(error)
   }
+}
+
+/**
+ * Pré-reserva os horários marcados por 3 minutos (CA17). O preço nunca vai no corpo: vem da
+ * agenda, no servidor (RN10). A recusa (`409` de todos ocupados ou de horário que não pode ser
+ * reservado, `404`, `400`, rede) sai como veio, com a mensagem da API.
+ */
+export function createPurchase(slots: SlotRef[]): Promise<HeldPurchase> {
+  return apiPost<HeldPurchase>('/purchases', { slots })
 }
 
 function toRefusal(error: unknown): unknown {

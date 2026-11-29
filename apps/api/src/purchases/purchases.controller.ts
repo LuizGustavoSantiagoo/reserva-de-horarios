@@ -1,0 +1,118 @@
+import { Body, Controller, HttpStatus, Param, Post, Res } from '@nestjs/common';
+import {
+  ApiExtraModels,
+  ApiOperation,
+  ApiResponse,
+  ApiTags,
+  getSchemaPath,
+} from '@nestjs/swagger';
+import type { Response } from 'express';
+import { Public } from '../common/auth/public.decorator.js';
+import { CheckoutDto, PurchaseIdParamDto } from './dto/checkout.dto.js';
+import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
+import { PixDto } from './dto/pix.dto.js';
+import { PurchaseDto } from './dto/purchase.dto.js';
+import { PurchasesService } from './purchases.service.js';
+
+@ApiTags('purchases')
+@ApiExtraModels(PurchaseDto, PixDto)
+@Controller('purchases')
+export class PurchasesController {
+  constructor(private readonly purchases: PurchasesService) {}
+
+  @Public()
+  @Post()
+  @ApiOperation({
+    summary:
+      'Pré-reserva horários por 3 minutos (rota pública); o valor vem da agenda, nunca do corpo',
+  })
+  @ApiResponse({
+    status: 201,
+    description:
+      'A compra `HELD` com os horários, os preços da agenda, o total e o prazo, dentro do envelope `data`',
+    schema: {
+      type: 'object',
+      properties: { data: { $ref: getSchemaPath(PurchaseDto) } },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      'Sem `slots`, lista vazia, horário repetido, `courtId` que não é UUID, `startsAt` que não é ISO 8601 ou campo não declarado (ex.: `totalCents`), com cada campo que falhou em `fields`',
+  })
+  @ApiResponse({
+    status: 404,
+    description:
+      '"quadra não encontrada" — um dos horários aponta para quadra inexistente; nenhuma compra é gravada',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      '"O horário <data e hora> da quadra <nome> não pode ser reservado." — horário bloqueado, já iniciado, de quadra inativa ou fora da agenda; recusa o pedido inteiro, nem os outros horários são gravados. Ou "Alguém está reservando estes horários agora. Eles podem voltar em instantes." — todos os horários pedidos estão ocupados',
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Erro interno, no formato único de erro',
+  })
+  create(@Body() body: CreatePurchaseDto): Promise<PurchaseDto> {
+    return this.purchases.create(body.slots);
+  }
+
+  @Public()
+  @Post(':id/checkout')
+  @ApiOperation({
+    summary:
+      'Gera o Pix da compra pré-reservada (rota pública); o valor é o total gravado, nunca o do corpo',
+  })
+  @ApiResponse({
+    status: 201,
+    description:
+      'O Pix (copia e cola e QR em base64), o total e a validade de 15 minutos, dentro do envelope `data`; a compra e as reservas passam a `PENDING`',
+    schema: {
+      type: 'object',
+      properties: { data: { $ref: getSchemaPath(PixDto) } },
+    },
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'Reenvio de compra que já está `PENDING`: o mesmo Pix já gerado, sem nova cobrança no gateway e sem mudar nada (o e-mail e o telefone do corpo são ignorados)',
+    schema: {
+      type: 'object',
+      properties: { data: { $ref: getSchemaPath(PixDto) } },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      '`id` que não é UUID, e-mail ou telefone em branco ou inválido, ou campo não declarado (ex.: `amount`, `totalCents`), com cada campo que falhou em `fields`; nada é gravado e o gateway não é chamado',
+  })
+  @ApiResponse({
+    status: 404,
+    description: '"compra não encontrada"; o gateway não é chamado',
+  })
+  @ApiResponse({
+    status: 409,
+    description:
+      '"O prazo da pré-reserva acabou. Escolha os horários de novo." — os 3 minutos venceram (mesmo antes de o cron marcar a expiração), a compra está `EXPIRED` ou `CANCELLED`, ou venceu enquanto o gateway gerava o Pix; a compra não passa a `PENDING`',
+  })
+  @ApiResponse({
+    status: 502,
+    description:
+      '"Não foi possível gerar o Pix agora. Tente de novo." — o gateway falhou ou não respondeu; a compra continua `HELD` e a nova tentativa reaproveita a mesma chave de idempotência e o contato da primeira',
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Erro interno, no formato único de erro',
+  })
+  async checkout(
+    @Param() params: PurchaseIdParamDto,
+    @Body() body: CheckoutDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<PixDto> {
+    const { pix, created } = await this.purchases.checkout(params.id, body);
+    // 201 quando o Pix nasce agora; 200 no reenvio (CA11). O envelope segue com o interceptor.
+    res.status(created ? HttpStatus.CREATED : HttpStatus.OK);
+    return pix;
+  }
+}

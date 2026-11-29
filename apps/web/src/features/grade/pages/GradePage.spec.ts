@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { LocationQueryRaw } from 'vue-router'
-import { getSlots, listCourts } from '../services/grade.service'
+import { usePurchase } from '@/shared/composables/usePurchase'
+import type { HeldPurchase } from '@/shared/composables/usePurchase'
+import { createPurchase, getSlots, listCourts } from '../services/grade.service'
 import type { SlotGrid } from '../services/grade.service'
 import { GradeRefusal } from '../services/grade-refusal'
 import GradePage from './GradePage.vue'
@@ -10,10 +12,12 @@ import GradePage from './GradePage.vue'
 vi.mock('../services/grade.service', () => ({
   listCourts: vi.fn<typeof listCourts>(),
   getSlots: vi.fn<typeof getSlots>(),
+  createPurchase: vi.fn<typeof createPurchase>(),
 }))
 
 const listCourtsMock = vi.mocked(listCourts)
 const getSlotsMock = vi.mocked(getSlots)
+const createPurchaseMock = vi.mocked(createPurchase)
 
 const COURTS = [
   { id: 'q1', name: 'Quadra 1' },
@@ -47,6 +51,7 @@ async function mountAt(query: LocationQueryRaw = {}) {
     routes: [
       { path: '/', name: 'grade', component: GradePage },
       { path: '/admin/login', name: 'admin-login', component: { render: () => null } },
+      { path: '/reserva', name: 'reserva', component: { render: () => null } },
     ],
   })
   await router.push({ path: '/', query })
@@ -68,6 +73,9 @@ describe('GradePage', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.resetAllMocks()
+    const handoff = usePurchase()
+    handoff.purchase.value = undefined
+    handoff.notice.value = undefined
   })
 
   it('mostra no cabeçalho o link "Entrar no painel", que leva ao login do painel', async () => {
@@ -350,7 +358,7 @@ describe('GradePage', () => {
             startsAt: `${day}T1${i}:00:00.000Z`,
             endsAt: `${day}T1${i + 1}:00:00.000Z`,
             status,
-            ...(status === 'RESERVED' ? { firstName: 'Maria' } : {}),
+            ...(status === 'RESERVED' ? { reservedBy: 'joao.silva' } : {}),
           })),
         }
       })
@@ -369,25 +377,112 @@ describe('GradePage', () => {
       expect(counter(wrapper)).toBe('0 horários selecionados')
     })
 
-    it('não existe botão para avançar para a reserva', async () => {
+    it('sem seleção não há botão Reservar; com horários marcados ele aparece com a quantidade', async () => {
       const { wrapper } = await mountAt()
       await flushPromises()
 
-      await wrapper.get('[data-test="slot-toggle"]').trigger('click')
+      expect(wrapper.find('[data-test="reserve"]').exists()).toBe(false)
 
-      // Só existem as setas e os botões de dia (DayPicker) e o próprio horário livre.
-      const others = wrapper.findAll('button').filter((button) => {
-        const label = button.attributes('aria-label') ?? ''
-        const test = button.attributes('data-test')
-        return (
-          test !== 'day' &&
-          test !== 'slot-toggle' &&
-          label !== 'Dia anterior' &&
-          label !== 'Próximo dia'
-        )
-      })
-      expect(others).toHaveLength(0)
-      expect(wrapper.text()).not.toMatch(/reservar|avançar|continuar/i)
+      await wrapper.get('[data-test="slot-toggle"]').trigger('click')
+      expect(wrapper.get('[data-test="reserve"]').text()).toBe('Reservar 1 horário')
+
+      await wrapper.get('select').setValue('q2')
+      await flushPromises()
+      await wrapper.get('[data-test="slot-toggle"]').trigger('click')
+      expect(wrapper.get('[data-test="reserve"]').text()).toBe('Reservar 2 horários')
+    })
+  })
+
+  describe('Reservar (CA17)', () => {
+    const PURCHASE: HeldPurchase = {
+      id: 'p1',
+      holdExpiresAt: '2030-01-01T12:03:00.000Z',
+      totalCents: 8000,
+      slots: [{ courtId: 'q1', startsAt: '2026-11-22T11:00:00.000Z', priceCents: 8000 }],
+      excluded: [{ courtId: 'q2', startsAt: '2026-11-22T11:00:00.000Z' }],
+    }
+    const CONFLICT = 'Alguém está reservando estes horários agora. Eles podem voltar em instantes.'
+
+    // Marca o livre da Quadra 1 e o da Quadra 2, e volta para a Quadra 1.
+    async function selectTwo() {
+      const mounted = await mountAt()
+      await flushPromises()
+      await mounted.wrapper.get('[data-test="slot-toggle"]').trigger('click')
+      await mounted.wrapper.get('select').setValue('q2')
+      await flushPromises()
+      await mounted.wrapper.get('[data-test="slot-toggle"]').trigger('click')
+      return mounted
+    }
+
+    it('pré-reserva os horários marcados, guarda a compra com o nome das quadras e abre /reserva', async () => {
+      createPurchaseMock.mockResolvedValue(PURCHASE)
+      const { wrapper, router } = await selectTwo()
+
+      await wrapper.get('[data-test="reserve"]').trigger('click')
+      await flushPromises()
+
+      expect(createPurchaseMock).toHaveBeenCalledWith([
+        { courtId: 'q1', startsAt: '2026-11-22T11:00:00.000Z' },
+        { courtId: 'q2', startsAt: '2026-11-22T11:00:00.000Z' },
+      ])
+      expect(router.currentRoute.value.name).toBe('reserva')
+      const handoff = usePurchase()
+      expect(handoff.purchase.value).toEqual(PURCHASE)
+      expect(handoff.courtNames.value).toEqual({ q1: 'Quadra 1', q2: 'Quadra 2' })
+    })
+
+    it('o botão fica desabilitado enquanto a pré-reserva está em andamento', async () => {
+      createPurchaseMock.mockReturnValue(new Promise(() => {}))
+      const { wrapper } = await selectTwo()
+
+      await wrapper.get('[data-test="reserve"]').trigger('click')
+      await wrapper.get('[data-test="reserve"]').trigger('click')
+
+      expect(wrapper.get('[data-test="reserve"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.get('[data-test="reserve"]').text()).toBe('Reservando…')
+      expect(createPurchaseMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('com o 409 de todos ocupados, fica na grade com a mensagem da API e recarrega a grade', async () => {
+      createPurchaseMock.mockRejectedValue(new Error(CONFLICT))
+      const { wrapper, router } = await selectTwo()
+      const calls = getSlotsMock.mock.calls.length
+
+      await wrapper.get('[data-test="reserve"]').trigger('click')
+      await flushPromises()
+
+      expect(router.currentRoute.value.name).toBe('grade')
+      expect(wrapper.get('[data-test="reserve-message"]').text()).toBe(CONFLICT)
+      expect(wrapper.get('[data-test="reserve-message"]').attributes('role')).toBe('alert')
+      expect(getSlotsMock.mock.calls.length).toBe(calls + 1)
+      expect(usePurchase().purchase.value).toBeUndefined()
+      expect(wrapper.get('[data-test="reserve"]').attributes('disabled')).toBeUndefined()
+    })
+
+    it('outras recusas (horário bloqueado, rede) também ficam na grade com a mensagem', async () => {
+      const blocked = 'O horário 22/11 08:00 da quadra Quadra 2 não pode ser reservado.'
+      createPurchaseMock.mockRejectedValue(new Error(blocked))
+      const { wrapper, router } = await selectTwo()
+
+      await wrapper.get('[data-test="reserve"]').trigger('click')
+      await flushPromises()
+
+      expect(router.currentRoute.value.name).toBe('grade')
+      expect(wrapper.get('[data-test="reserve-message"]').text()).toBe(blocked)
+      // A seleção fica para a pessoa desmarcar o horário recusado e tentar de novo.
+      expect(wrapper.get('[data-test="selection-count"]').text()).toBe('2 horários selecionados')
+    })
+
+    it('o aviso deixado pela tela de reserva aparece ao voltar para a grade, uma vez só', async () => {
+      usePurchase().notice.value = 'O prazo de 3 minutos acabou e os horários foram liberados.'
+
+      const { wrapper } = await mountAt()
+      await flushPromises()
+
+      expect(wrapper.get('[data-test="reserve-message"]').text()).toBe(
+        'O prazo de 3 minutos acabou e os horários foram liberados.',
+      )
+      expect(usePurchase().notice.value).toBeUndefined()
     })
   })
 
@@ -644,7 +739,9 @@ describe('GradePage', () => {
       await wrapper.get('select').setValue('q2')
       await flushPromises()
 
-      expect(wrapper.get('[data-test="refresh-warning"]').text()).toBe('Não foi possível atualizar.')
+      expect(wrapper.get('[data-test="refresh-warning"]').text()).toBe(
+        'Não foi possível atualizar.',
+      )
       expect(wrapper.get('[data-test="grid-heading"]').text()).toContain('Quadra 1')
       expect((wrapper.get('select').element as HTMLSelectElement).value).toBe('q1')
       expect(router.currentRoute.value.query).toEqual({ quadra: 'q1', dia: '2026-11-22' })

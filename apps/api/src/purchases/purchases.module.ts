@@ -1,10 +1,17 @@
 import { Module } from '@nestjs/common';
+import { BlocksModule } from '../blocks/blocks.module.js';
+import { clockProvider } from '../common/clock.js';
+import { CourtsModule } from '../courts/courts.module.js';
+import { PaymentsModule } from '../payments/payments.module.js';
+import { SchedulesModule } from '../schedules/schedules.module.js';
+import { ExpirationService } from './expiration.service.js';
+import { PurchasesController } from './purchases.controller.js';
 import { PurchasesService } from './purchases.service.js';
 
-// Só a leitura que a grade usa; compra, pré-reserva, cancelamento e expiração
-// (controller e rotas) chegam com a US02 (#3) e as seguintes.
 @Module({
-  providers: [PurchasesService],
+  imports: [CourtsModule, SchedulesModule, BlocksModule, PaymentsModule],
+  controllers: [PurchasesController],
+  providers: [PurchasesService, ExpirationService, clockProvider],
   exports: [PurchasesService],
 })
 export class PurchasesModule {}

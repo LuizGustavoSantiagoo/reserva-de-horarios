@@ -67,12 +67,74 @@ describe('validateEnv', () => {
     },
   );
 
+  it('liga o cron de expiração quando EXPIRACAO_CRON_ATIVO não vem', () => {
+    expect(
+      validateEnv({ DATABASE_URL, CORS_ORIGIN, JWT_SECRET })
+        .EXPIRACAO_CRON_ATIVO,
+    ).toBe(true);
+  });
+
+  it.each([
+    ['true', true],
+    ['false', false],
+  ])('lê EXPIRACAO_CRON_ATIVO=%j como %j', (EXPIRACAO_CRON_ATIVO, expected) => {
+    expect(
+      validateEnv({
+        DATABASE_URL,
+        CORS_ORIGIN,
+        JWT_SECRET,
+        EXPIRACAO_CRON_ATIVO,
+      }).EXPIRACAO_CRON_ATIVO,
+    ).toBe(expected);
+  });
+
+  it.each(['0', 'no', 'False', 'desligado', ''])(
+    'rejeita EXPIRACAO_CRON_ATIVO que não é true nem false (%j)',
+    (EXPIRACAO_CRON_ATIVO) => {
+      expect(() =>
+        validateEnv({
+          DATABASE_URL,
+          CORS_ORIGIN,
+          JWT_SECRET,
+          EXPIRACAO_CRON_ATIVO,
+        }),
+      ).toThrow(/EXPIRACAO_CRON_ATIVO/);
+    },
+  );
+
+  it('aceita PAGAMENTO_ACCESS_TOKEN ausente ou vazia, e aí o provedor é o local', () => {
+    expect(
+      validateEnv({ DATABASE_URL, CORS_ORIGIN, JWT_SECRET })
+        .PAGAMENTO_ACCESS_TOKEN,
+    ).toBeUndefined();
+    expect(
+      validateEnv({
+        DATABASE_URL,
+        CORS_ORIGIN,
+        JWT_SECRET,
+        PAGAMENTO_ACCESS_TOKEN: '  ',
+      }).PAGAMENTO_ACCESS_TOKEN,
+    ).toBeUndefined();
+  });
+
+  it('lê PAGAMENTO_ACCESS_TOKEN quando vem', () => {
+    expect(
+      validateEnv({
+        DATABASE_URL,
+        CORS_ORIGIN,
+        JWT_SECRET,
+        PAGAMENTO_ACCESS_TOKEN: 'TEST-token',
+      }).PAGAMENTO_ACCESS_TOKEN,
+    ).toBe('TEST-token');
+  });
+
   it('aceita a configuração com as variáveis obrigatórias definidas', () => {
     expect(validateEnv({ DATABASE_URL, CORS_ORIGIN, JWT_SECRET })).toEqual({
       DATABASE_URL,
       CORS_ORIGIN,
       JWT_SECRET,
       JWT_EXPIRES_IN: 28800,
+      EXPIRACAO_CRON_ATIVO: true,
     });
   });
 });

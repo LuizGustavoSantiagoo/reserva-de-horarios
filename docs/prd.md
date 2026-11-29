@@ -1,8 +1,8 @@
 # 📄 Product Requirements Document (PRD)
 
 **Projeto:** Reserva de Horários em Quadras de Areia
-**Versão:** 1.8.0
-**Última atualização:** 2026-11-22
+**Versão:** 1.10.0
+**Última atualização:** 2026-11-29
 
 > 🤖 **Este documento é a fonte da verdade sobre o QUE o produto faz.** Regra de
 > negócio que não estiver aqui não existe — nem para a equipe, nem para a IA.
@@ -20,7 +20,7 @@ acabar prometido a duas pessoas ou ficar preso por alguém que nunca pagou.
 
 **A solução:** Uma plataforma onde o administrador mantém os dados da arena, cadastra as
 quadras e a agenda semanal, e o cliente reserva sozinho: abre a grade, vê o que está livre,
-escolhe o horário, informa nome e telefone, paga por Pix e sai com a reserva
+escolhe o horário, informa e-mail e telefone, paga por Pix e sai com a reserva
 confirmada. **O pagamento é o que confirma** — enquanto não é pago, o horário não é
 de ninguém.
 
@@ -47,9 +47,9 @@ de ninguém.
 | **Agenda** | Os horários da semana que o administrador deixa sempre livres para reserva (ex.: seg a sex, 8h–22h, de hora em hora), com o preço de cada faixa. É a regra que gera os horários. | **Horário** — a agenda é a regra que se repete toda semana; o horário é o pedaço de tempo de um dia concreto. |
 | **Reserva** | O direito de usar um horário, conquistado por quem pagou. | **Reserva pendente** — enquanto não pagou, o horário está só segurado e cai sozinho no prazo. |
 | **Compra** | Um ou mais horários, de quaisquer quadras e dias, escolhidos juntos pelo cliente, pagos com **um único Pix** e cancelados com **um único código**. Cada horário da compra vira uma reserva própria. | **Reserva** — a reserva é de um horário; a compra é o pacote que o cliente paga de uma vez. |
-| **Pré-reserva** | O horário segurado enquanto alguém está na tela de reserva preenchendo os dados. Dura 3 minutos e cai sozinha se a pessoa desistir. | **Reserva pendente** — a pré-reserva ainda não tem nome, telefone nem Pix; é só o horário travado para quem chegou primeiro. |
+| **Pré-reserva** | O horário segurado enquanto alguém está na tela de reserva preenchendo os dados. Dura 3 minutos e cai sozinha se a pessoa desistir. | **Reserva pendente** — a pré-reserva ainda não tem e-mail, telefone nem Pix; é só o horário travado para quem chegou primeiro. |
 | **Reserva pendente** | Reserva criada e aguardando a confirmação do Pix. Segura o horário enquanto a cobrança estiver válida, mas não dá direito a nada. | **Reserva** (confirmada) — só o pagamento confirmado transforma uma na outra. |
-| **Cliente** | Quem quer jogar e reserva o horário. Não tem conta: identifica-se com nome e telefone. Decide o que vai jogar na hora — o sistema não pergunta. | **Administrador** — o cliente compra; o administrador opera. |
+| **Cliente** | Quem quer jogar e reserva o horário. Não tem conta: identifica-se com e-mail e telefone. Decide o que vai jogar na hora — o sistema não pergunta. | **Administrador** — o cliente compra; o administrador opera. |
 | **Administrador** | Quem opera o sistema: mantém os dados da arena, cadastra as quadras, define a agenda e vê as reservas. Entra com login e senha. | **Cliente** — ver acima. **Operador** — ver abaixo. |
 | **Operador** | Funcionário da arena que atende no dia a dia. Entra no painel com login e senha, numa conta que só o administrador cria, e alcança só o que o papel dele permite. | **Administrador** — o operador trabalha no painel, mas não administra: não mexe na arena, nas quadras, na agenda nem nas contas. |
 | **Pagamento** | O Pix que confirma a reserva. Sem ele, a reserva não vale. | **Reserva** — a reserva é o direito; o pagamento é a prova de que o dinheiro entrou. |
@@ -65,8 +65,8 @@ de ninguém.
 
 | Ator | Quem é | Pode | Não pode |
 | :--- | :----- | :--- | :------- |
-| **Cliente** | Qualquer pessoa, **sem conta**. Identifica-se com nome e telefone na hora de reservar. | Ver a arena, as quadras e a grade de horários; reservar um ou mais horários livres numa compra; pagar por Pix; ver o próprio código de cancelamento; cancelar a própria reserva apresentando o código. | Editar a arena; cadastrar quadra ou agenda; bloquear horário; ver telefone ou dados de pagamento de outros clientes; cancelar ou alterar reserva de outra pessoa. |
-| **Administrador** | Quem opera o sistema. Entra com **login e senha**. | Editar os dados da arena; cadastrar, editar e inativar quadras; definir a agenda; ver todas as reservas com nome, telefone e situação do pagamento; bloquear e desbloquear horário; cancelar qualquer reserva; cadastrar contas de operador e ver todas as contas do painel. | Criar ou excluir a arena; alterar o valor de um pagamento já confirmado; apagar o histórico de pagamentos (é a prova de que o dinheiro entrou). |
+| **Cliente** | Qualquer pessoa, **sem conta**. Identifica-se com e-mail e telefone na hora de reservar. | Ver a arena, as quadras e a grade de horários; reservar um ou mais horários livres numa compra; pagar por Pix; ver o próprio código de cancelamento; cancelar a própria reserva apresentando o código. | Editar a arena; cadastrar quadra ou agenda; bloquear horário; ver telefone ou dados de pagamento de outros clientes; cancelar ou alterar reserva de outra pessoa. |
+| **Administrador** | Quem opera o sistema. Entra com **login e senha**. | Editar os dados da arena; cadastrar, editar e inativar quadras; definir a agenda; ver todas as reservas com e-mail, telefone e situação do pagamento; bloquear e desbloquear horário; cancelar qualquer reserva; cadastrar contas de operador e ver todas as contas do painel. | Criar ou excluir a arena; alterar o valor de um pagamento já confirmado; apagar o histórico de pagamentos (é a prova de que o dinheiro entrou). |
 | **Operador** | Funcionário da arena. Entra com **login e senha**, numa conta criada pelo administrador. | Entrar no painel e ver o próprio perfil; ver os dados da arena e a lista de quadras, ativas e inativas, só para leitura (US07). O que mais ele faz no painel entra com a história que o incluir (a agenda do dia, US09). | Tudo o que é só do administrador: editar a arena; cadastrar, editar, inativar ou reativar quadra; cadastrar agenda; bloquear horário; cancelar reserva; cadastrar contas; ver a conta de outro usuário. |
 
 > 🔐 Como o cliente não tem conta, **toda a autenticação (JWT) e o controle por role
@@ -88,7 +88,7 @@ eu saiba o que está livre sem perguntar para ninguém.
 **Critérios de aceite:**
 
 - [ ] **Dado** uma quadra com agenda definida para o dia, **quando** eu abro a grade dessa quadra, **então** vejo cada horário do dia com sua situação: livre, reservado ou bloqueado.
-- [ ] **Dado** um horário reservado, **quando** eu olho a grade, **então** vejo apenas o **primeiro nome** de quem reservou, e nunca o telefone.
+- [ ] **Dado** um horário reservado, **quando** eu olho a grade, **então** vejo apenas **Reservado** e, embaixo, a **parte do e-mail antes do @** de quem reservou, e nunca o e-mail inteiro nem o telefone.
 - [ ] **Dado** uma quadra sem agenda naquele dia, **quando** eu abro a grade, **então** vejo uma mensagem dizendo que não há horários nesse dia, e não uma tela em branco.
 - [ ] **Dado** um horário cujo início já passou, **quando** eu vejo a grade, **então** ele aparece como indisponível e não oferece reserva.
 - [ ] **Dado** um horário que outra pessoa está reservando agora, **quando** eu vejo a grade, **então** ele aparece como **em reserva** e não me deixa escolhê-lo.
@@ -97,7 +97,7 @@ eu saiba o que está livre sem perguntar para ninguém.
 
 ---
 
-### US02 — Reservar horários e gerar o Pix · `Must Have` · `M` · Status: `🟡 Ready`
+### US02 — Reservar horários e gerar o Pix · `Must Have` · `M` · Status: `🟢 Live`
 
 **Como** cliente, **eu quero** escolher um ou mais horários livres e pagar tudo com um só
 Pix **para que** os horários fiquem guardados no meu nome sem depender de conversa.
@@ -107,9 +107,9 @@ Pix **para que** os horários fiquem guardados no meu nome sem depender de conve
 - [ ] **Dado** horários livres, de quaisquer quadras e dias, **quando** eu os escolho e abro a tela de reserva, **então** todos ficam **pré-reservados para mim por 3 minutos** e saem da grade como disponíveis.
 - [ ] **Dado** que um dos horários escolhidos está pré-reservado por outra pessoa, **quando** abro a tela de reserva, **então** ele fica de fora da compra, sou avisado de qual saiu e os demais seguem pré-reservados para mim; se nenhum sobrar, sou avisado de que alguém está reservando agora e que os horários podem voltar em instantes.
 - [ ] **Dado** que abri a tela e **não** concluí em 3 minutos, **quando** o prazo termina, **então** a pré-reserva de todos os horários é cancelada, **sou levado de volta à grade de horários** e eles aparecem livres de novo, disponíveis para qualquer pessoa — inclusive para eu tentar outra vez.
-- [ ] **Dado** os horários pré-reservados para mim, **quando** informo nome e telefone e confirmo, **então** o sistema cria uma **compra** com uma **reserva pendente** para cada horário, mantém os horários segurados e me apresenta **um único Pix** com a soma dos valores definidos na agenda.
+- [ ] **Dado** os horários pré-reservados para mim, **quando** informo e-mail e telefone e confirmo, **então** o sistema cria uma **compra** com uma **reserva pendente** para cada horário, mantém os horários segurados e me apresenta **um único Pix** com a soma dos valores definidos na agenda.
 - [ ] **Dado** que um dos horários foi reservado por outra pessoa, **quando** eu confirmo, **então** ele fica de fora da compra, sou avisado de qual saiu e o Pix cobra só os que ficaram; se nenhum sobrar, sou recusado **e nenhuma cobrança é gerada**.
-- [ ] **Dado** nome ou telefone em branco ou inválido, **quando** envio, **então** recebo o erro indicando o campo e nenhuma reserva é criada.
+- [ ] **Dado** e-mail ou telefone em branco ou inválido, **quando** envio, **então** recebo o erro indicando o campo e nenhuma reserva é criada.
 - [ ] **Dado** um horário bloqueado ou já iniciado, **quando** tento incluí-lo na compra, **então** sou recusado.
 
 **Regras relacionadas:** RN01, RN05, RN08, RN09, RN10, RN16, RN17, RN22
@@ -123,7 +123,7 @@ Pix **para que** os horários fiquem guardados no meu nome sem depender de conve
 
 **Critérios de aceite:**
 
-- [ ] **Dado** uma compra pendente com Pix gerado, **quando** chega o aviso de **pagamento aprovado**, **então** todas as reservas da compra passam a **confirmadas**, o pagamento fica registrado e a grade pública passa a mostrar os horários como reservados com o meu primeiro nome.
+- [ ] **Dado** uma compra pendente com Pix gerado, **quando** chega o aviso de **pagamento aprovado**, **então** todas as reservas da compra passam a **confirmadas**, o pagamento fica registrado e a grade pública passa a mostrar os horários como reservados com a parte do meu e-mail antes do @.
 - [ ] **Dado** que meu pagamento foi confirmado, **quando** vejo a tela de confirmação, **então** ela me mostra os horários reservados e o **código de cancelamento** da compra.
 - [ ] **Dado** um aviso com assinatura inválida ou segredo errado, **quando** ele chega, **então** é recusado e **nada muda** no estado da compra.
 - [ ] **Dado** o mesmo aviso chegando duas vezes, **quando** ele é processado, **então** a compra continua confirmada uma única vez, sem pagamento duplicado.
@@ -227,13 +227,13 @@ e o preço de cada faixa **para que** a grade se gere sozinha toda semana.
 
 ### US09 — Ver a agenda do dia · `Must Have` · `M` · Status: `🟡 Ready`
 
-**Como** administrador, **eu quero** ver as reservas do dia com nome, telefone e
+**Como** administrador, **eu quero** ver as reservas do dia com e-mail, telefone e
 situação do pagamento **para que** eu receba quem chega sem conferir comprovante.
 
 **Critérios de aceite:**
 
-- [ ] **Dado** que estou autenticado, **quando** abro a agenda de um dia, **então** vejo **só os horários reservados** (pendentes e confirmados), com o nome completo, o telefone e a situação do pagamento — horários livres e bloqueados não aparecem.
-- [ ] **Dado** um pagamento fora do prazo cujo horário **já era de outra pessoa**, **quando** abro a agenda do dia, **então** vejo esse pagamento destacado, com nome, telefone e valor, para tratar com a pessoa.
+- [ ] **Dado** que estou autenticado, **quando** abro a agenda de um dia, **então** vejo **só os horários reservados** (pendentes e confirmados), com o e-mail, o telefone e a situação do pagamento — horários livres e bloqueados não aparecem.
+- [ ] **Dado** um pagamento fora do prazo cujo horário **já era de outra pessoa**, **quando** abro a agenda do dia, **então** vejo esse pagamento destacado, com e-mail, telefone e valor, para tratar com a pessoa.
 - [ ] **Dado** um dia sem nenhuma reserva, **quando** o abro, **então** vejo uma mensagem clara de dia vazio.
 - [ ] **Dado** que não estou autenticado, **quando** tento abrir, **então** sou recusado — **telefone nunca aparece em rota pública**.
 
@@ -279,8 +279,8 @@ imprevisto de quem pediu cancelamento por fora.
 | RN02 | A reserva só é confirmada pelo **provedor de pagamento**, por um de dois caminhos: o **aviso de pagamento**, depois de autenticado, ou a **consulta que o próprio sistema faz ao provedor** quando o cliente usa o botão **Conferir pagamento**. Nos dois, quem afirma que o Pix foi pago é o provedor, nunca o cliente: comprovante enviado pelo cliente não confirma nada. | US03 |
 | RN03 | A cobrança Pix nasce válida por **15 minutos**, contados do instante em que é gerada, e a reserva pendente cai quando essa validade termina. O provedor avisa quando o Pix é **pago**, mas **não avisa quando ele vence** — não existe aviso de vencimento para esperar. Quem percebe o fim do prazo e expira a reserva é o **próprio sistema**, por um caminho único; *como* isso é feito é assunto do `architecture.md`. | US03, US04 |
 | RN04 | Cancelamento **não gera reembolso** pelo sistema. | US05, US11 |
-| RN05 | O cliente é identificado por **nome e telefone**; não existe conta de cliente. | US02 |
-| RN06 | A grade pública mostra apenas o **primeiro nome** de quem reservou. Telefone e dados de pagamento só aparecem para o administrador autenticado. | US01, US09 |
+| RN05 | O cliente é identificado por **e-mail e telefone**; não existe conta de cliente. O e-mail substitui o nome porque o provedor de pagamento exige o e-mail de quem paga em toda cobrança. | US02 |
+| RN06 | A grade pública mostra apenas a **parte do e-mail antes do @** de quem reservou, nunca o e-mail inteiro. Telefone e dados de pagamento só aparecem para o administrador autenticado. | US01, US09 |
 | RN07 | O **código de cancelamento** é entregue ao cliente na confirmação do pagamento e **autoriza sozinho** o cancelamento dos horários daquela compra. Por isso precisa ser imprevisível: não pode ser sequencial nem derivável de dado público. Quem tiver o código cancela — é responsabilidade do cliente não repassá-lo. | US03, US05 |
 | RN08 | Horário **bloqueado** não pode ser reservado. | US01, US02, US10 |
 | RN09 | Não se reserva horário **cujo início já passou**. | US01, US02 |
@@ -305,7 +305,7 @@ imprevisto de quem pediu cancelamento por fora.
 ## 🚫 6. Fora de Escopo (Non-goals)
 
 - **Cadastro de esporte ou modalidade** — o cliente decide o que vai jogar na hora; o sistema não pergunta e não separa quadra por esporte.
-- **Conta e login de cliente** — reserva se faz com nome, telefone e Pix. Não há histórico, perfil nem "minhas reservas".
+- **Conta e login de cliente** — reserva se faz com e-mail, telefone e Pix. Não há histórico, perfil nem "minhas reservas".
 - **Reembolso e estorno** — cancelar libera o horário, não devolve dinheiro. O fluxo de estorno dobraria o trabalho de pagamento.
 - **Várias arenas** — o sistema atende uma única arena. Atender várias exigiria escolher a arena antes da grade e separar agenda e reservas por local.
 - **Dono de arena como usuário do sistema** — existe um único papel administrativo; o operador trabalha no painel, mas não administra.
@@ -356,3 +356,5 @@ imprevisto de quem pediu cancelamento por fora.
 | 2026-11-22 | 1.6.0 | Fechamento da US06 (#7): story em `🟢 Live` |
 | 2026-11-22 | 1.7.0 | Spec da US07 (#8): o **Operador** passa a ver os dados da arena e a lista de quadras no painel, só para leitura, e é recusado ao alterá-las (§3, US07) |
 | 2026-11-22 | 1.8.0 | Fechamento da US07 (#8), com escopo reduzido: ver a arena com as quadras, cadastrar e renomear quadra; story em `🟢 Live` (inativar, editar a arena e excluir quadra ficam para uma Issue própria) |
+| 2026-11-27 | 1.9.0 | Spec da US02 (#3): o cliente passa a se identificar por **e-mail e telefone**, sem nome, porque o provedor de pagamento (Mercado Pago, Atividade 14) exige o e-mail de quem paga; a grade mostra *Reservado* com a parte do e-mail antes do @ (RN05, RN06, US01, US02, US03, US09, glossário, atores) |
+| 2026-11-29 | 1.10.0 | Fechamento da US02 (#3): story em `🟢 Live` |

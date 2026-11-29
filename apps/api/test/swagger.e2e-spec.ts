@@ -159,6 +159,48 @@ describe('/docs-json (e2e)', () => {
     ).toEqual(['id', 'isActive', 'name']);
   });
 
+  it('POST /purchases é pública e documenta 201, 400, 404 e 409', () => {
+    const operation = document.paths['/purchases']?.post;
+
+    expect(operation?.security).toBeUndefined();
+    expect(Object.keys(operation?.responses ?? {})).toEqual(
+      expect.arrayContaining(['201', '400', '404', '409']),
+    );
+  });
+
+  it('POST /purchases/{id}/checkout é pública, documenta 200, 201, 400, 404, 409 e 502 e os DTOs de entrada e saída', () => {
+    const operation = document.paths['/purchases/{id}/checkout']
+      ?.post as Operation & { requestBody?: unknown };
+
+    expect(operation?.security).toBeUndefined();
+    expect(Object.keys(operation?.responses ?? {})).toEqual(
+      expect.arrayContaining(['200', '201', '400', '404', '409', '502']),
+    );
+    expect(JSON.stringify(operation?.requestBody)).toContain(
+      '#/components/schemas/CheckoutDto',
+    );
+    for (const status of ['200', '201']) {
+      expect(JSON.stringify(operation?.responses?.[status])).toContain(
+        '#/components/schemas/PixDto',
+      );
+    }
+    expect(JSON.stringify(operation?.responses?.['409'])).toContain(
+      'O prazo da pré-reserva acabou. Escolha os horários de novo.',
+    );
+    expect(
+      Object.keys(document.components?.schemas?.CheckoutDto?.properties ?? {}),
+    ).toEqual(['email', 'phone']);
+    expect(
+      Object.keys(document.components?.schemas?.PixDto?.properties ?? {}),
+    ).toEqual([
+      'purchaseId',
+      'totalCents',
+      'expiresAt',
+      'pixQrCode',
+      'pixQrCodeBase64',
+    ]);
+  });
+
   it.each([
     { rota: 'GET /', path: '/', method: 'get' },
     { rota: 'GET /courts', path: '/courts', method: 'get' },
