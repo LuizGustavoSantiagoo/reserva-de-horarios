@@ -126,7 +126,7 @@ o nome). Os testes não a definem, então rodam com o fake.
   - Teste primeiro: e2e chamando `ExpirationService.expireDue()` direto, com compra `HELD` vencida (vira `EXPIRED`, com as reservas, e o horário fica livre na grade), `HELD` no prazo (intacta) e `PENDING` vencida (intacta); segunda chamada não muda nada. Falha: o service não existe.
   - Arquivos previstos: `apps/api/src/purchases/expiration.service.ts` (+ spec), `purchases.module.ts`, `app.module.ts`, `package.json` (`@nestjs/schedule`).
 
-- [ ] **Tarefa 6 — Criar a fronteira de pagamento com o provedor local e o Mercado Pago**
+- [x] **Tarefa 6 — Criar a fronteira de pagamento com o provedor local e o Mercado Pago**
   - Cobre: CA14
   - Teste primeiro: unitário da factory (sem token → `FakePaymentGateway`; com token → `MercadoPagoGateway`); unitário do `MercadoPagoGateway` com o cliente do SDK dublado, provando reais a partir de centavos, `date_of_expiration` de 30 min, `external_reference`, `idempotencyKey` e `BadGatewayException` na falha; `validateEnv` aceitando a variável ausente. Passo técnico: destrava a Tarefa 7.
   - Arquivos previstos: `apps/api/src/payments/` (`payment-gateway.ts`, `fake-payment.gateway.ts`, `mercado-pago.gateway.ts`, `payments.module.ts` + specs), `schema.prisma` + migration (`Payment`), `config/env.validation.ts`, `apps/api/.env.example`, `package.json` (`mercadopago`).

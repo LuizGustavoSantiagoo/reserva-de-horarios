@@ -8,6 +8,8 @@ export interface Env {
   JWT_EXPIRES_IN: number;
   /** Liga o cron que expira pré-reserva vencida. Só os e2e o desligam. */
   EXPIRACAO_CRON_ATIVO: boolean;
+  /** Access Token do Mercado Pago. Ausente, a API usa o provedor local (RN20). */
+  PAGAMENTO_ACCESS_TOKEN?: string;
 }
 
 // 8 horas: um turno de trabalho no painel.
@@ -55,6 +57,15 @@ function readExpiracaoCronAtivo(config: Record<string, unknown>): boolean {
   return value === 'true';
 }
 
+// Opcional: vazia conta como ausente, para o `.env.example` poder trazer só o nome.
+function readOptional(
+  config: Record<string, unknown>,
+  name: keyof Env,
+): string | undefined {
+  const value = config[name];
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+}
+
 // Usada pelo ConfigModule no boot: variável obrigatória faltando derruba a API na subida.
 export function validateEnv(config: Record<string, unknown>): Env {
   return {
@@ -63,5 +74,6 @@ export function validateEnv(config: Record<string, unknown>): Env {
     JWT_SECRET: requireVariable(config, 'JWT_SECRET'),
     JWT_EXPIRES_IN: readJwtExpiresIn(config),
     EXPIRACAO_CRON_ATIVO: readExpiracaoCronAtivo(config),
+    PAGAMENTO_ACCESS_TOKEN: readOptional(config, 'PAGAMENTO_ACCESS_TOKEN'),
   };
 }

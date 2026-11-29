@@ -102,6 +102,32 @@ describe('validateEnv', () => {
     },
   );
 
+  it('aceita PAGAMENTO_ACCESS_TOKEN ausente ou vazia, e aí o provedor é o local', () => {
+    expect(
+      validateEnv({ DATABASE_URL, CORS_ORIGIN, JWT_SECRET })
+        .PAGAMENTO_ACCESS_TOKEN,
+    ).toBeUndefined();
+    expect(
+      validateEnv({
+        DATABASE_URL,
+        CORS_ORIGIN,
+        JWT_SECRET,
+        PAGAMENTO_ACCESS_TOKEN: '  ',
+      }).PAGAMENTO_ACCESS_TOKEN,
+    ).toBeUndefined();
+  });
+
+  it('lê PAGAMENTO_ACCESS_TOKEN quando vem', () => {
+    expect(
+      validateEnv({
+        DATABASE_URL,
+        CORS_ORIGIN,
+        JWT_SECRET,
+        PAGAMENTO_ACCESS_TOKEN: 'TEST-token',
+      }).PAGAMENTO_ACCESS_TOKEN,
+    ).toBe('TEST-token');
+  });
+
   it('aceita a configuração com as variáveis obrigatórias definidas', () => {
     expect(validateEnv({ DATABASE_URL, CORS_ORIGIN, JWT_SECRET })).toEqual({
       DATABASE_URL,
