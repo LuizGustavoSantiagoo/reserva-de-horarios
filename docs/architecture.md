@@ -182,8 +182,9 @@ repassam o comando a cada app com `npm --prefix`.
      saída públicos são distintos dos administrativos.
 7. **Limite de tentativas (RN19).** `@nestjs/throttler` aplicado à rota de
    cancelamento por código (5 tentativas a cada 10 minutos por origem), ao login e à
-   conferência de pagamento (para que o botão não vire uma enxurrada de consultas ao
-   provedor).
+   conferência de pagamento (5 a cada minuto por origem, para que o botão não vire uma
+   enxurrada de consultas ao provedor). O `ThrottlerModule` fica no `AppModule`, com um
+   limitador nomeado por rota (`login`, `conferir`) e `@SkipThrottle` nos outros.
 8. **Código de cancelamento (RN07).** Gerado com `crypto.randomBytes` (no mínimo 128
    bits de aleatoriedade), mostrado uma única vez ao cliente e guardado **como
    hash**; a busca compara hashes. Como a confirmação acontece no servidor, sem a
@@ -249,11 +250,10 @@ repassam o comando a cada app com `npm --prefix`.
     `true` quando ausente) liga o cron do item 9; só o `vitest.config.e2e.ts` a põe em
     `false`. `PAGAMENTO_WEBHOOK_SECRET` é opcional sem `PAGAMENTO_ACCESS_TOKEN` e
     **obrigatória** com ele: sem ela a API não sobe. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
-    `prisma.config.ts` (export nomeado `adminSeedEnv`), e não entram no `ConfigModule`.
-    O comando `apps/api/scripts/simular-pagamento.ts` (`npm run pix:pagar`, só para o
-    provedor local) é a outra exceção: lê o `.env` com `process.loadEnvFile`, como o
-    `prisma.config.ts`, e nunca imprime o segredo:
-    a API não precisa delas para subir. O repositório tem só o `.env.example`, com nomes e
+    `prisma.config.ts` (export nomeado `adminSeedEnv`), e não entram no `ConfigModule`:
+    a API não precisa delas para subir. O comando `apps/api/scripts/simular-pagamento.ts`
+    (`npm run pix:pagar`, só para o provedor local) é a outra exceção: lê o `.env` com
+    `process.loadEnvFile`, como o `prisma.config.ts`, e nunca imprime o segredo. O repositório tem só o `.env.example`, com nomes e
     valores fictícios; `.env` está no `.gitignore`. Em produção, os valores vivem nos
     *secrets* da plataforma de hospedagem; no CI, nos *secrets* do GitHub Actions —
     exceto o `JWT_SECRET`, gerado a cada execução num passo do workflow
@@ -564,7 +564,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | Grade pública | `apps/api/src/slots/` (lê courts, schedules, blocks e purchases pelos services exportados) + `apps/web/src/features/grade/` | sem guard (rota pública) | `PrismaService` nos services | US01 |
 | Autenticação e usuários do painel | `apps/api/src/auth/`, `apps/api/src/users/` e `apps/api/src/common/auth/` + `apps/web/src/features/admin/` | `AuthGuard` + `RolesGuard` globais; `@Public()` no login; `@Roles('ADMIN')` em `POST /users` e `GET /users` | `AdminUser` via `PrismaService` no `UsersService` | US06 |
 | Arena e quadras | `apps/api/src/arena/` (`GET /arena`, arena com as quadras pelo `include` da relação 1:N; `ArenaService` exportado) e `apps/api/src/courts/` (`POST /courts` e `PATCH /courts/:id`, que chegam à arena pelo `ArenaService`) + `apps/web/src/features/admin/` (`QuadrasPage`) | `AuthGuard` global; `GET /courts` com `@Public()`; `@Roles('ADMIN')` em `POST /courts` e `PATCH /courts/:id` | `Arena` e `Court` via `PrismaService` no `ArenaService` e no `CourtsService` | US07 |
-| Reserva e pagamento | `apps/api/src/purchases/` (`POST /purchases`, `POST /purchases/:id/checkout`, `GET /purchases/:id`, `POST /purchases/:id/confirm` (limite `conferir`), `POST /purchases/:id/cancel-code` e o `WebhooksController` (`POST /webhooks/mercadopago`); lê courts, schedules e blocks pelos services exportados; `ExpirationService` com cron) e `apps/api/src/payments/` (`PaymentGateway` com `MercadoPagoGateway` e `FakePaymentGateway`; `PaymentsService` exportado é o único que lê e grava `Payment`) + `apps/web/src/features/grade/` (seleção e **Reservar**), `apps/web/src/features/reserva/` (`ReservaPage`, `PagamentoEspera`, `CompraConfirmada`) e `apps/web/src/shared/` (`usePurchase`, `PixPanel`) | sem guard (rotas públicas, `@Public()`) | `Purchase` e `Reservation` no `PurchasesService`; `Payment` e `PaymentEvent` no `PaymentsService` | US02, US03 |
+| Reserva e pagamento | `apps/api/src/purchases/` (`POST /purchases`, `POST /purchases/:id/checkout`, `GET /purchases/:id`, `POST /purchases/:id/confirm` (limite `conferir`), `POST /purchases/:id/cancel-code` e o `WebhooksController` (`POST /webhooks/mercadopago`); lê courts, schedules e blocks pelos services exportados; `ExpirationService` com cron) e `apps/api/src/payments/` (`PaymentGateway` com `MercadoPagoGateway` e `FakePaymentGateway`; `PaymentsService` exportado é o único que lê e grava `Payment` na API; exceções do provedor local: o `FakePaymentGateway` lê `Payment.simulatedPaidAt` e o comando `pix:pagar` a grava) + `apps/web/src/features/grade/` (seleção e **Reservar**), `apps/web/src/features/reserva/` (`ReservaPage`, `PagamentoEspera`, `CompraConfirmada`) e `apps/web/src/shared/` (`usePurchase`, `PixPanel`) | sem guard (rotas públicas, `@Public()`) | `Purchase` e `Reservation` no `PurchasesService`; `Payment` e `PaymentEvent` no `PaymentsService` | US02, US03 |
 
 ---
 
