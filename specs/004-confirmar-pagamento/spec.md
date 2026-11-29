@@ -44,7 +44,7 @@ Definições usadas por todos os critérios abaixo:
   ela, a API não sobe e o erro cita a variável. Sem segredo configurado, nenhum aviso é
   autêntico. Só o nome aparece no `.env.example`; o valor nunca vai para resposta, log
   ou repositório.
-- **Aviso de pagamento:** só o aviso de tipo `payment` é processado. De outros tipos
+- **Aviso de pagamento:** só o aviso de tipo `payment` é processado. Aviso sem `id` no corpo é ignorado (`200` e log), sem consultar o provedor, porque o `id` é o que o registra em `PaymentEvent` (decisão do usuário na triagem da Tarefa 4). De outros tipos
   (ex.: `merchant_order`), passada a assinatura, a resposta é `200` e nada é feito.
 - **Pagamento aprovado:** o aviso **não** traz o status. Passada a assinatura, a API
   **consulta o pagamento** no provedor pelo `data.id` (fronteira `PaymentGateway`,
