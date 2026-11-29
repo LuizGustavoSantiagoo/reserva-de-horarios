@@ -8,6 +8,7 @@ import {
   Param,
   Post,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import {
   ApiExtraModels,
@@ -16,6 +17,7 @@ import {
   ApiTags,
   getSchemaPath,
 } from '@nestjs/swagger';
+import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { Public } from '../common/auth/public.decorator.js';
 import { CancelCodeDto } from './dto/cancel-code.dto.js';
@@ -206,6 +208,8 @@ export class PurchasesController {
   }
 
   @Public()
+  @UseGuards(ThrottlerGuard)
+  @SkipThrottle({ login: true })
   @Post(':id/confirm')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
@@ -236,6 +240,11 @@ export class PurchasesController {
     status: 502,
     description:
       '"Não foi possível conferir o pagamento agora. Tente de novo." — o provedor falhou ou não respondeu; nada muda',
+  })
+  @ApiResponse({
+    status: 429,
+    description:
+      '"Muitas tentativas. Aguarde um minuto e tente de novo." — a 6ª conferência da mesma origem em 1 minuto; o provedor não é consultado',
   })
   @ApiResponse({
     status: 500,

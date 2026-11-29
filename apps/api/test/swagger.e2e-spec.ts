@@ -241,12 +241,15 @@ describe('/docs-json (e2e)', () => {
     ).toEqual(['cancelCode']);
   });
 
-  it('POST /purchases/{id}/confirm é pública, documenta 200, 400, 404, 409 e 502 e o DTO de saída', () => {
+  it('POST /purchases/{id}/confirm é pública, documenta 200, 400, 404, 409, 429 e 502 e o DTO de saída', () => {
     const operation = document.paths['/purchases/{id}/confirm']?.post;
 
     expect(operation?.security).toBeUndefined();
     expect(Object.keys(operation?.responses ?? {})).toEqual(
-      expect.arrayContaining(['200', '400', '404', '409', '502']),
+      expect.arrayContaining(['200', '400', '404', '409', '429', '502']),
+    );
+    expect(JSON.stringify(operation?.responses?.['429'])).toContain(
+      'Muitas tentativas. Aguarde um minuto e tente de novo.',
     );
     expect(JSON.stringify(operation?.responses?.['200'])).toContain(
       '#/components/schemas/PurchaseCheckDto',

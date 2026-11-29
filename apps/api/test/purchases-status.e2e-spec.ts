@@ -1,5 +1,7 @@
 import { BadGatewayException, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { ThrottlerStorage } from '@nestjs/throttler';
+import type { ThrottlerStorageService } from '@nestjs/throttler';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
@@ -61,6 +63,9 @@ describe('GET /purchases/:id, POST /purchases/:id/cancel-code e POST /purchases/
   });
 
   beforeEach(async () => {
+    // Todos os pedidos saem da mesma origem: zera o contador do limite do Conferir (CA14)
+    // para nenhum teste herdar as conferências do anterior.
+    app.get<ThrottlerStorageService>(ThrottlerStorage).onApplicationShutdown();
     markApproved.mockClear();
     getPayment.mockReset();
     createPixCharge.mockReset();
@@ -411,6 +416,23 @@ describe('GET /purchases/:id, POST /purchases/:id/cancel-code e POST /purchases/
       expect(after.cancelCodeHash).toBe(hashCancelCode(delivered[0]));
       expect(after.cancelCodePending).toBeNull();
       expect(after.payment?.paidAt).toEqual(NOW);
+    });
+
+    it('CA14: 6 conferências seguidas da mesma origem → a 6ª dá 429 sem consultar o provedor', async () => {
+      getPayment.mockResolvedValue({ ...approved(), status: 'pending' });
+      for (let i = 0; i < 5; i++) await confirm().expect(200);
+
+      const response = await confirm().expect(429);
+
+      expect(
+        withoutTimestamp(response.body as Record<string, unknown>),
+      ).toEqual({
+        statusCode: 429,
+        error: 'Too Many Requests',
+        message: 'Muitas tentativas. Aguarde um minuto e tente de novo.',
+        path: `/purchases/${purchaseId}/confirm`,
+      });
+      expect(getPayment).toHaveBeenCalledTimes(5);
     });
   });
 

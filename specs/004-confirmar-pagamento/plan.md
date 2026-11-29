@@ -183,7 +183,7 @@ da Atividade 14 ("notificação assinada por você").
     Falha: a rota não existe.
   - Arquivos previstos: `purchases.controller.ts`, `purchases.service.ts`, `apps/api/test/purchases-status.e2e-spec.ts`.
 
-- [ ] **Tarefa 8 — Limitar as conferências por minuto**
+- [x] **Tarefa 8 — Limitar as conferências por minuto**
   - Cobre: CA14
   - Teste primeiro: e2e com 6 `POST /confirm` seguidos da mesma origem → o 6º dá `429` com "Muitas tentativas. Aguarde um minuto e tente de novo." e o dublê é chamado 5 vezes; o e2e do login (5 a cada 10 min) continua passando. Falha: não há limite na rota.
   - Arquivos previstos: `apps/api/src/app.module.ts`, `auth/auth.module.ts`, `auth/auth.controller.ts`, `purchases.controller.ts`, `apps/api/test/purchases-status.e2e-spec.ts`.
