@@ -1,4 +1,4 @@
-import { Body, Controller, Param, Post } from '@nestjs/common';
+import { Body, Controller, HttpStatus, Param, Post, Res } from '@nestjs/common';
 import {
   ApiExtraModels,
   ApiOperation,
@@ -6,6 +6,7 @@ import {
   ApiTags,
   getSchemaPath,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Public } from '../common/auth/public.decorator.js';
 import { CheckoutDto, PurchaseIdParamDto } from './dto/checkout.dto.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
@@ -73,6 +74,15 @@ export class PurchasesController {
     },
   })
   @ApiResponse({
+    status: 200,
+    description:
+      'Reenvio de compra que já está `PENDING`: o mesmo Pix já gerado, sem nova cobrança no gateway e sem mudar nada (o e-mail e o telefone do corpo são ignorados)',
+    schema: {
+      type: 'object',
+      properties: { data: { $ref: getSchemaPath(PixDto) } },
+    },
+  })
+  @ApiResponse({
     status: 400,
     description:
       '`id` que não é UUID, e-mail ou telefone em branco ou inválido, ou campo não declarado (ex.: `amount`, `totalCents`), com cada campo que falhou em `fields`; nada é gravado e o gateway não é chamado',
@@ -82,18 +92,27 @@ export class PurchasesController {
     description: '"compra não encontrada"; o gateway não é chamado',
   })
   @ApiResponse({
+    status: 409,
+    description:
+      '"O prazo da pré-reserva acabou. Escolha os horários de novo." — os 3 minutos venceram (mesmo antes de o cron marcar a expiração), a compra está `EXPIRED` ou `CANCELLED`, ou venceu enquanto o gateway gerava o Pix; a compra não passa a `PENDING`',
+  })
+  @ApiResponse({
     status: 502,
     description:
-      '"Não foi possível gerar o Pix agora. Tente de novo." — o gateway falhou ou não respondeu',
+      '"Não foi possível gerar o Pix agora. Tente de novo." — o gateway falhou ou não respondeu; a compra continua `HELD` e a nova tentativa reaproveita a mesma chave de idempotência e o contato da primeira',
   })
   @ApiResponse({
     status: 500,
     description: 'Erro interno, no formato único de erro',
   })
-  checkout(
+  async checkout(
     @Param() params: PurchaseIdParamDto,
     @Body() body: CheckoutDto,
+    @Res({ passthrough: true }) res: Response,
   ): Promise<PixDto> {
-    return this.purchases.checkout(params.id, body);
+    const { pix, created } = await this.purchases.checkout(params.id, body);
+    // 201 quando o Pix nasce agora; 200 no reenvio (CA11). O envelope segue com o interceptor.
+    res.status(created ? HttpStatus.CREATED : HttpStatus.OK);
+    return pix;
   }
 }

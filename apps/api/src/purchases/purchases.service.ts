@@ -10,6 +10,7 @@ import { CLOCK } from '../common/clock.js';
 import type { Clock } from '../common/clock.js';
 import { CourtsService } from '../courts/courts.service.js';
 import { PaymentsService } from '../payments/payments.service.js';
+import type { StoredPix } from '../payments/payments.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SchedulesService } from '../schedules/schedules.service.js';
 import {
@@ -37,6 +38,10 @@ const SLOTS_TAKEN =
 const COURT_NOT_FOUND = 'quadra não encontrada';
 
 const PURCHASE_NOT_FOUND = 'compra não encontrada';
+
+/** CA8: a pré-reserva venceu (ou a compra já foi encerrada). */
+const HOLD_EXPIRED =
+  'O prazo da pré-reserva acabou. Escolha os horários de novo.';
 
 /** Data e hora da mensagem do CA5 no relógio de São Paulo, ex.: "29/11/2026 08:00". */
 const slotDateTime = new Intl.DateTimeFormat('pt-BR', {
@@ -143,48 +148,98 @@ export class PurchasesService {
   }
 
   /**
-   * Gera o Pix da compra pré-reservada (CA9): grava o contato e o `Payment`
-   * `CREATED` antes de chamar o gateway (o `id` dele é a chave de idempotência),
-   * e com a resposta passa `Payment`, compra e reservas a `PENDING`.
+   * Gera o Pix da compra pré-reservada (CA9), uma vez só. Compra já `PENDING`
+   * devolve o Pix guardado, sem gateway nem gravação (CA11, `created: false`);
+   * a requisição simultânea que perde a corrida também devolve o guardado.
+   * Prazo vencido ou compra encerrada → 409 antes de cobrar (CA8). O contato e o
+   * `Payment` `CREATED` são gravados antes do gateway e só na primeira tentativa,
+   * para a mesma chave de idempotência ir sempre com o mesmo corpo (CA12).
    */
-  async checkout(id: string, { email, phone }: CheckoutDto): Promise<PixDto> {
+  async checkout(
+    id: string,
+    { email, phone }: CheckoutDto,
+  ): Promise<{ pix: PixDto; created: boolean }> {
     const found = await this.prisma.purchase.findUnique({
       where: { id },
-      select: { id: true },
+      select: { status: true, holdExpiresAt: true },
     });
     if (!found) throw new NotFoundException(PURCHASE_NOT_FOUND);
+    if (found.status === 'PENDING') {
+      const stored = await this.payments.findPendingPix(this.prisma, id);
+      return { pix: this.toPix(id, stored), created: false };
+    }
+    if (
+      found.status !== 'HELD' ||
+      found.holdExpiresAt.getTime() <= this.clock.now().getTime()
+    ) {
+      throw new ConflictException(HOLD_EXPIRED);
+    }
 
-    const payment = await this.prisma.$transaction(async (tx) => {
-      const { totalCents } = await tx.purchase.update({
-        where: { id },
-        data: { customerEmail: email, customerPhone: phone },
-        select: { totalCents: true },
-      });
-      return this.payments.ensureCreated(tx, id, totalCents);
-    });
+    const { payment, customerEmail } = await this.prisma.$transaction(
+      async (tx) => {
+        // Só grava se ainda não gravado: o contato da primeira tentativa vale (CA12).
+        await tx.purchase.updateMany({
+          where: { id, customerEmail: null },
+          data: { customerEmail: email, customerPhone: phone },
+        });
+        const { totalCents, customerEmail } =
+          await tx.purchase.findUniqueOrThrow({
+            where: { id },
+            select: { totalCents: true, customerEmail: true },
+          });
+        const payment = await this.payments.ensureCreated(tx, id, totalCents);
+        return { payment, customerEmail: customerEmail ?? email };
+      },
+    );
 
-    const charge = await this.payments.requestPixCharge(payment, email);
+    const charge = await this.payments.requestPixCharge(payment, customerEmail);
     const expiresAt = new Date(this.clock.now().getTime() + PIX_MS);
     // Compra antes das reservas: a mesma ordem de travas do ExpirationService.
-    await this.prisma.$transaction(async (tx) => {
-      await tx.purchase.updateMany({
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.purchase.updateMany({
         where: { id, status: 'HELD' },
         data: { status: 'PENDING' },
       });
+      if (count === 0) {
+        const { status } = await tx.purchase.findUniqueOrThrow({
+          where: { id },
+          select: { status: true },
+        });
+        // Clique duplo: a outra requisição já gravou o Pix; vale o dela (CA11).
+        if (status === 'PENDING') {
+          const stored = await this.payments.findPendingPix(tx, id);
+          return { stored, created: false };
+        }
+        // CA21: venceu durante a chamada. Lançar aqui desfaria o providerChargeId.
+        await this.payments.saveProviderChargeId(
+          tx,
+          payment.id,
+          charge.providerChargeId,
+        );
+        return null;
+      }
       await tx.reservation.updateMany({
         where: { purchaseId: id, status: 'HELD' },
         data: { status: 'PENDING' },
       });
       await this.payments.markPending(tx, payment.id, charge, expiresAt);
+      const stored = { ...charge, amountCents: payment.amountCents, expiresAt };
+      return { stored, created: true };
     });
+    // TODO #5: um pagamento tardio do Pix da compra vencida no CA21 é a RN18.
+    if (!outcome) throw new ConflictException(HOLD_EXPIRED);
     // TODO #4: a confirmação do pagamento (webhook e Conferir pagamento) leva a compra de PENDING a CONFIRMED.
 
+    return { pix: this.toPix(id, outcome.stored), created: outcome.created };
+  }
+
+  private toPix(purchaseId: string, pix: StoredPix): PixDto {
     return {
-      purchaseId: id,
-      totalCents: payment.amountCents,
-      expiresAt: expiresAt.toISOString(),
-      pixQrCode: charge.pixQrCode,
-      pixQrCodeBase64: charge.pixQrCodeBase64,
+      purchaseId,
+      totalCents: pix.amountCents,
+      expiresAt: pix.expiresAt.toISOString(),
+      pixQrCode: pix.pixQrCode,
+      pixQrCodeBase64: pix.pixQrCodeBase64,
     };
   }
 

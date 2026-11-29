@@ -1,4 +1,4 @@
-import { INestApplication } from '@nestjs/common';
+import { BadGatewayException, INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
@@ -24,6 +24,8 @@ const SUNDAY_8AM = '2030-06-02T11:00:00.000Z';
 const MONDAY_2PM = '2030-06-03T17:00:00.000Z';
 // 9h de domingo em São Paulo.
 const SUNDAY_9AM = '2030-06-02T12:00:00.000Z';
+const HOLD_EXPIRED_MESSAGE =
+  'O prazo da pré-reserva acabou. Escolha os horários de novo.';
 const BUSY_MESSAGE =
   'Alguém está reservando estes horários agora. Eles podem voltar em instantes.';
 
@@ -755,6 +757,219 @@ describe('pré-reserva (e2e)', () => {
       });
       expect(Object.keys(error.fields ?? {})).toEqual(['id']);
       expect(createPixCharge).not.toHaveBeenCalled();
+    });
+
+    /** O estado da compra, das reservas e do Payment, para provar que nada mudou. */
+    async function snapshot(purchaseId: string): Promise<unknown> {
+      return {
+        purchase: await prisma.purchase.findUniqueOrThrow({
+          where: { id: purchaseId },
+          include: { reservations: { orderBy: { startsAt: 'asc' } } },
+        }),
+        payments: await prisma.payment.findMany(),
+      };
+    }
+
+    it('CA11: reenvio de compra PENDING → 200 com o mesmo Pix, sem chamar o gateway de novo e sem mudar o banco', async () => {
+      const purchaseId = await holdPurchase();
+      createPixCharge.mockResolvedValue(PIX);
+      const first = await request(app.getHttpServer())
+        .post(`/purchases/${purchaseId}/checkout`)
+        .send(VALID_BODY)
+        .expect(201);
+      const before = await snapshot(purchaseId);
+
+      // Outro contato no reenvio: nem ele é gravado.
+      const second = await request(app.getHttpServer())
+        .post(`/purchases/${purchaseId}/checkout`)
+        .send({ email: 'outro@exemplo.com', phone: '11 97777-6666' })
+        .expect(200);
+
+      expect(second.body).toEqual(first.body);
+      expect(createPixCharge).toHaveBeenCalledTimes(1);
+      expect(await snapshot(purchaseId)).toEqual(before);
+    });
+
+    it('CA11: dois checkouts simultâneos da mesma compra → 201 e 200 com o mesmo Pix, uma compra PENDING e um Payment só', async () => {
+      const purchaseId = await holdPurchase();
+      // O dublê segura a primeira chamada até a segunda chegar: as duas
+      // requisições passam da guarda com a compra ainda HELD.
+      let release!: () => void;
+      const bothCalled = new Promise<void>((resolve) => (release = resolve));
+      createPixCharge.mockImplementation(async () => {
+        if (createPixCharge.mock.calls.length === 2) release();
+        await bothCalled;
+        return PIX;
+      });
+      const checkout = () =>
+        request(app.getHttpServer())
+          .post(`/purchases/${purchaseId}/checkout`)
+          .send(VALID_BODY);
+
+      const responses = await Promise.all([checkout(), checkout()]);
+
+      expect(responses.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+        200, 201,
+      ]);
+      expect(responses[0].body).toEqual(responses[1].body);
+      // A segunda chamada leva a mesma chave: o gateway não cobra duas vezes.
+      const [[firstCall], [secondCall]] = createPixCharge.mock.calls;
+      expect(secondCall).toEqual(firstCall);
+      const purchase = await prisma.purchase.findUniqueOrThrow({
+        where: { id: purchaseId },
+        include: { reservations: true },
+      });
+      expect(purchase.status).toBe('PENDING');
+      expect(purchase.reservations.map((r) => r.status)).toEqual([
+        'PENDING',
+        'PENDING',
+      ]);
+      expect(await prisma.payment.findMany()).toEqual([
+        expect.objectContaining({
+          status: 'PENDING',
+          providerChargeId: PIX.providerChargeId,
+        }),
+      ]);
+    });
+
+    it('CA12: gateway falhando → 502, compra HELD e Payment CREATED; a nova tentativa leva a mesma chave e o contato da primeira', async () => {
+      const purchaseId = await holdPurchase();
+      const message = 'Não foi possível gerar o Pix agora. Tente de novo.';
+      createPixCharge
+        .mockRejectedValueOnce(new BadGatewayException(message))
+        .mockResolvedValueOnce(PIX);
+
+      const failed = await request(app.getHttpServer())
+        .post(`/purchases/${purchaseId}/checkout`)
+        .send(VALID_BODY)
+        .expect(502);
+
+      expect(withoutTimestamp(failed.body)).toEqual({
+        statusCode: 502,
+        error: 'Bad Gateway',
+        message,
+        path: `/purchases/${purchaseId}/checkout`,
+      });
+      const held = await prisma.purchase.findUniqueOrThrow({
+        where: { id: purchaseId },
+        include: { reservations: true },
+      });
+      // Os mesmos 3 minutos: o prazo não é renovado.
+      expect(held).toMatchObject({
+        status: 'HELD',
+        holdExpiresAt: new Date('2030-06-02T09:03:00.000Z'),
+      });
+      expect(held.reservations.map((r) => r.status)).toEqual(['HELD', 'HELD']);
+      const payments = await prisma.payment.findMany();
+      expect(payments).toEqual([
+        expect.objectContaining({ status: 'CREATED', providerChargeId: null }),
+      ]);
+
+      await request(app.getHttpServer())
+        .post(`/purchases/${purchaseId}/checkout`)
+        .send({ email: 'outro@exemplo.com', phone: '11 97777-6666' })
+        .expect(201);
+
+      const firstCall: PixChargeInput = {
+        idempotencyKey: payments[0].id,
+        amountCents: 17500,
+        payerEmail: 'maria.silva@exemplo.com',
+        externalReference: purchaseId,
+      };
+      expect(createPixCharge.mock.calls).toEqual([[firstCall], [firstCall]]);
+      expect(await prisma.payment.count()).toBe(1);
+      expect(
+        await prisma.purchase.findUniqueOrThrow({ where: { id: purchaseId } }),
+      ).toMatchObject({
+        status: 'PENDING',
+        customerEmail: 'maria.silva@exemplo.com',
+        customerPhone: '11988887777',
+      });
+    });
+
+    it.each([
+      // O prazo vence no próprio instante de agora (<=), antes de o cron passar.
+      { caso: 'HELD com o prazo vencido', status: 'HELD', holdExpiresAt: NOW },
+      {
+        caso: 'EXPIRED',
+        status: 'EXPIRED',
+        holdExpiresAt: new Date('2030-06-02T09:03:00.000Z'),
+      },
+      {
+        caso: 'CANCELLED',
+        status: 'CANCELLED',
+        holdExpiresAt: new Date('2030-06-02T09:03:00.000Z'),
+      },
+    ] as const)(
+      'CA8: compra $caso → 409 sem gravar nada e sem chamar o gateway',
+      async ({ status, holdExpiresAt }) => {
+        await createReservation(prisma, {
+          courtId: court1,
+          startsAt: new Date(SUNDAY_8AM),
+          status,
+          holdExpiresAt,
+        });
+        const { id } = await prisma.purchase.findFirstOrThrow();
+        const before = await snapshot(id);
+
+        const response = await request(app.getHttpServer())
+          .post(`/purchases/${id}/checkout`)
+          .send(VALID_BODY)
+          .expect(409);
+
+        expect(withoutTimestamp(response.body)).toEqual({
+          statusCode: 409,
+          error: 'Conflict',
+          message: HOLD_EXPIRED_MESSAGE,
+          path: `/purchases/${id}/checkout`,
+        });
+        expect(createPixCharge).not.toHaveBeenCalled();
+        expect(await snapshot(id)).toEqual(before);
+      },
+    );
+
+    it('CA21: compra expirada enquanto o gateway gerava o Pix → 409, compra EXPIRED e o providerChargeId guardado', async () => {
+      const purchaseId = await holdPurchase();
+      // O cron marca a expiração enquanto o gateway responde.
+      createPixCharge.mockImplementation(async () => {
+        await prisma.purchase.update({
+          where: { id: purchaseId },
+          data: { status: 'EXPIRED' },
+        });
+        await prisma.reservation.updateMany({
+          where: { purchaseId },
+          data: { status: 'EXPIRED' },
+        });
+        return PIX;
+      });
+
+      const response = await request(app.getHttpServer())
+        .post(`/purchases/${purchaseId}/checkout`)
+        .send(VALID_BODY)
+        .expect(409);
+
+      expect(withoutTimestamp(response.body)).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: HOLD_EXPIRED_MESSAGE,
+        path: `/purchases/${purchaseId}/checkout`,
+      });
+      const purchase = await prisma.purchase.findUniqueOrThrow({
+        where: { id: purchaseId },
+        include: { reservations: true },
+      });
+      expect(purchase.status).toBe('EXPIRED');
+      expect(purchase.reservations.map((r) => r.status)).toEqual([
+        'EXPIRED',
+        'EXPIRED',
+      ]);
+      expect(
+        await prisma.payment.findUniqueOrThrow({ where: { purchaseId } }),
+      ).toMatchObject({
+        status: 'CREATED',
+        providerChargeId: PIX.providerChargeId,
+        expiresAt: null,
+      });
     });
   });
 });

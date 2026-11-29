@@ -168,19 +168,24 @@ describe('/docs-json (e2e)', () => {
     );
   });
 
-  it('POST /purchases/{id}/checkout é pública, documenta 201, 400, 404 e 502 e os DTOs de entrada e saída', () => {
+  it('POST /purchases/{id}/checkout é pública, documenta 200, 201, 400, 404, 409 e 502 e os DTOs de entrada e saída', () => {
     const operation = document.paths['/purchases/{id}/checkout']
       ?.post as Operation & { requestBody?: unknown };
 
     expect(operation?.security).toBeUndefined();
     expect(Object.keys(operation?.responses ?? {})).toEqual(
-      expect.arrayContaining(['201', '400', '404', '502']),
+      expect.arrayContaining(['200', '201', '400', '404', '409', '502']),
     );
     expect(JSON.stringify(operation?.requestBody)).toContain(
       '#/components/schemas/CheckoutDto',
     );
-    expect(JSON.stringify(operation?.responses?.['201'])).toContain(
-      '#/components/schemas/PixDto',
+    for (const status of ['200', '201']) {
+      expect(JSON.stringify(operation?.responses?.[status])).toContain(
+        '#/components/schemas/PixDto',
+      );
+    }
+    expect(JSON.stringify(operation?.responses?.['409'])).toContain(
+      'O prazo da pré-reserva acabou. Escolha os horários de novo.',
     );
     expect(
       Object.keys(document.components?.schemas?.CheckoutDto?.properties ?? {}),

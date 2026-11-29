@@ -136,7 +136,7 @@ o nome). Os testes não a definem, então rodam com o fake.
   - Teste primeiro: e2e `POST /purchases/:id/checkout` com o gateway trocado por dublê → `201` com o Pix, e-mail/telefone normalizados na compra, `Payment` `PENDING` com `providerChargeId`, `expiresAt` = +15 min, compra e reservas `PENDING`, e o dublê recebendo o total do banco, o e-mail, o `external_reference` e o `Payment.id` como chave; corpo inválido ou com `amount` → `400` sem chamar o dublê; id inexistente → `404`, não-UUID → `400`. Falha: a rota não existe.
   - Arquivos previstos: `purchases.controller.ts`, `purchases.service.ts`, `dto/checkout.dto.ts`, `dto/pix.dto.ts`, `purchases.module.ts`, `apps/api/test/purchases.e2e-spec.ts`.
 
-- [ ] **Tarefa 8 — Gerar o Pix uma vez só, mesmo com falha, reenvio ou prazo vencido**
+- [x] **Tarefa 8 — Gerar o Pix uma vez só, mesmo com falha, reenvio ou prazo vencido**
   - Cobre: CA8, CA11, CA12, CA21
   - Teste primeiro: e2e com dublê do gateway:
     - **CA11:** segundo checkout de compra `PENDING` → `200`, mesmo Pix e o dublê chamado uma vez só;

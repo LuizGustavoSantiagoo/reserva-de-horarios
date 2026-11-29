@@ -10,6 +10,14 @@ export interface ChargeablePayment {
   amountCents: number;
 }
 
+/** O Pix já gerado de um `Payment` `PENDING`, para o reenvio (CA11). */
+export interface StoredPix {
+  amountCents: number;
+  expiresAt: Date;
+  pixQrCode: string;
+  pixQrCodeBase64: string;
+}
+
 /**
  * Dono da tabela `Payment` e da fronteira com o gateway (architecture §2.1, item 10).
  * Os métodos que gravam recebem o client da transação de quem chama, para a
@@ -69,6 +77,41 @@ export class PaymentsService {
         status: 'PENDING',
         expiresAt,
       },
+    });
+  }
+
+  /**
+   * O Pix guardado da compra `PENDING`. `markPending` grava os quatro campos
+   * juntos, então eles nunca faltam num `Payment` `PENDING`.
+   */
+  async findPendingPix(
+    db: Prisma.TransactionClient,
+    purchaseId: string,
+  ): Promise<StoredPix> {
+    const payment = await db.payment.findUniqueOrThrow({
+      where: { purchaseId, status: 'PENDING' },
+      select: {
+        amountCents: true,
+        expiresAt: true,
+        pixQrCode: true,
+        pixQrCodeBase64: true,
+      },
+    });
+    return payment as StoredPix;
+  }
+
+  /**
+   * Guarda só a prova de que a cobrança existe no gateway (CA21): a compra
+   * venceu, então o `Payment` não vira `PENDING` e o Pix não é oferecido.
+   */
+  async saveProviderChargeId(
+    tx: Prisma.TransactionClient,
+    paymentId: string,
+    providerChargeId: string,
+  ): Promise<void> {
+    await tx.payment.update({
+      where: { id: paymentId },
+      data: { providerChargeId },
     });
   }
 }
