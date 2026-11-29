@@ -128,7 +128,7 @@ da Atividade 14 ("notificação assinada por você").
 
 ## Tarefas
 
-- [ ] **Tarefa 1 — Preparar o banco e o segredo do webhook**
+- [x] **Tarefa 1 — Preparar o banco e o segredo do webhook**
   - Cobre: CA16
   - Teste primeiro: unitário do `validateEnv`: com `PAGAMENTO_ACCESS_TOKEN` e sem `PAGAMENTO_WEBHOOK_SECRET` derruba o boot citando a variável; sem os dois, ou com os dois, sobe. Falha: a variável não existe no `validateEnv`. Passo técnico: a migration (`APPROVED`, `PaymentEvent`, `cancelCodePending`, `cancelCodeHash @unique`, `simulatedPaidAt`) destrava as Tarefas 2 a 9.
   - Arquivos previstos: `apps/api/prisma/schema.prisma` + migration, `apps/api/src/config/env.validation.ts` (+ spec), `apps/api/.env.example`, `apps/api/vitest.config.e2e.ts`.

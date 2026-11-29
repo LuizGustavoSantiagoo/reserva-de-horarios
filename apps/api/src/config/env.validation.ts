@@ -10,6 +10,8 @@ export interface Env {
   EXPIRACAO_CRON_ATIVO: boolean;
   /** Access Token do Mercado Pago. Ausente, a API usa o provedor local (RN20). */
   PAGAMENTO_ACCESS_TOKEN?: string;
+  /** Segredo que assina os avisos do webhook. Obrigatória com PAGAMENTO_ACCESS_TOKEN (CA16). */
+  PAGAMENTO_WEBHOOK_SECRET?: string;
 }
 
 // 8 horas: um turno de trabalho no painel.
@@ -68,12 +70,18 @@ function readOptional(
 
 // Usada pelo ConfigModule no boot: variável obrigatória faltando derruba a API na subida.
 export function validateEnv(config: Record<string, unknown>): Env {
+  const accessToken = readOptional(config, 'PAGAMENTO_ACCESS_TOKEN');
+
   return {
     DATABASE_URL: requireVariable(config, 'DATABASE_URL'),
     CORS_ORIGIN: requireVariable(config, 'CORS_ORIGIN'),
     JWT_SECRET: requireVariable(config, 'JWT_SECRET'),
     JWT_EXPIRES_IN: readJwtExpiresIn(config),
     EXPIRACAO_CRON_ATIVO: readExpiracaoCronAtivo(config),
-    PAGAMENTO_ACCESS_TOKEN: readOptional(config, 'PAGAMENTO_ACCESS_TOKEN'),
+    PAGAMENTO_ACCESS_TOKEN: accessToken,
+    // Com o provedor real, sem segredo nenhum aviso seria autêntico: melhor não subir.
+    PAGAMENTO_WEBHOOK_SECRET: accessToken
+      ? requireVariable(config, 'PAGAMENTO_WEBHOOK_SECRET')
+      : readOptional(config, 'PAGAMENTO_WEBHOOK_SECRET'),
   };
 }
