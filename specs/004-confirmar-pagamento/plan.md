@@ -170,7 +170,7 @@ da Atividade 14 ("notificação assinada por você").
     Falha: as rotas não existem.
   - Arquivos previstos: `purchases.controller.ts`, `purchases.service.ts`, `dto/purchase-status.dto.ts`, `dto/cancel-code.dto.ts`, `apps/api/test/purchases-status.e2e-spec.ts`.
 
-- [ ] **Tarefa 7 — Conferir o pagamento pelo botão**
+- [x] **Tarefa 7 — Conferir o pagamento pelo botão**
   - Cobre: CA10, CA11, CA12, CA13
   - Teste primeiro: e2e de `POST /purchases/:id/confirm` com o dublê:
     - aprovado → `200` com `CONFIRMED` e `cancelCode` (cópia apagada);

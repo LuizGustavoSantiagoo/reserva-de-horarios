@@ -23,11 +23,18 @@ import { CheckoutDto, PurchaseIdParamDto } from './dto/checkout.dto.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
 import { PixDto } from './dto/pix.dto.js';
 import { PurchaseDto } from './dto/purchase.dto.js';
+import { PurchaseCheckDto } from './dto/purchase-check.dto.js';
 import { PurchaseStatusDto } from './dto/purchase-status.dto.js';
 import { PurchasesService } from './purchases.service.js';
 
 @ApiTags('purchases')
-@ApiExtraModels(PurchaseDto, PixDto, PurchaseStatusDto, CancelCodeDto)
+@ApiExtraModels(
+  PurchaseDto,
+  PixDto,
+  PurchaseStatusDto,
+  CancelCodeDto,
+  PurchaseCheckDto,
+)
 @Controller('purchases')
 export class PurchasesController {
   constructor(private readonly purchases: PurchasesService) {}
@@ -196,5 +203,47 @@ export class PurchasesController {
     @Param() params: PurchaseIdParamDto,
   ): Promise<CancelCodeDto> {
     return this.purchases.deliverCancelCode(params.id);
+  }
+
+  @Public()
+  @Post(':id/confirm')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary:
+      'Conferir pagamento (rota pública): a API consulta o provedor pela cobrança gravada; nada que o cliente envie afirma pagamento (RN02)',
+  })
+  @ApiResponse({
+    status: 200,
+    description:
+      'A situação da compra, dentro do envelope `data`, com `Cache-Control: no-store`. Se esta conferência confirmou a compra, vem `CONFIRMED` com o `cancelCode`, e a cópia guardada é apagada; se o provedor ainda não identificou o pagamento, vem `PENDING` sem código; compra já `CONFIRMED` (ex.: pelo aviso) vem sem código e sem consultar o provedor, e o código sai pelo `cancel-code`',
+    schema: {
+      type: 'object',
+      properties: { data: { $ref: getSchemaPath(PurchaseCheckDto) } },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description: '`id` que não é UUID, apontado em `fields`',
+  })
+  @ApiResponse({ status: 404, description: '"compra não encontrada"' })
+  @ApiResponse({
+    status: 409,
+    description:
+      '"Esta compra não está aguardando pagamento." — a compra está `HELD`, `EXPIRED` ou `CANCELLED`; o provedor não é consultado',
+  })
+  @ApiResponse({
+    status: 502,
+    description:
+      '"Não foi possível conferir o pagamento agora. Tente de novo." — o provedor falhou ou não respondeu; nada muda',
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Erro interno, no formato único de erro',
+  })
+  confirmByCheck(
+    @Param() params: PurchaseIdParamDto,
+  ): Promise<PurchaseCheckDto> {
+    return this.purchases.confirmByCheck(params.id);
   }
 }

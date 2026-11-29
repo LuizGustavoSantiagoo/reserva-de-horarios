@@ -189,13 +189,21 @@ describe('MercadoPagoGateway.getPayment', () => {
   it.each([
     ['rede ou timeout', new Error('timeout')],
     ['erro 5xx', { status: 500, message: 'internal_error' }],
-  ])('lança BadGatewayException em %s', async (_caso, failure) => {
-    const { gateway } = setup(undefined, vi.fn().mockRejectedValue(failure));
+  ])(
+    'lança BadGatewayException com a mensagem do CA13 em %s',
+    async (_caso, failure) => {
+      const { gateway } = setup(undefined, vi.fn().mockRejectedValue(failure));
 
-    await expect(gateway.getPayment('123456789')).rejects.toBeInstanceOf(
-      BadGatewayException,
-    );
-  });
+      const lookup = gateway.getPayment('123456789');
+
+      await expect(lookup).rejects.toBeInstanceOf(BadGatewayException);
+      // Texto literal, não a constante: mudar o texto no código tem que quebrar aqui.
+      await expect(lookup).rejects.toHaveProperty(
+        'message',
+        'Não foi possível conferir o pagamento agora. Tente de novo.',
+      );
+    },
+  );
 
   it('registra a causa da falha no log, sem o token', async () => {
     const sdkError = Object.assign(

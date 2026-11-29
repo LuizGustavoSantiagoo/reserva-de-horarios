@@ -176,6 +176,23 @@ export class PaymentsService {
     return payment as ChargedPayment | null;
   }
 
+  /** A cobrança gravada da compra `PENDING`: `markPending` grava o `providerChargeId` junto. */
+  async findChargeOfPurchase(
+    db: Prisma.TransactionClient,
+    purchaseId: string,
+  ): Promise<ChargedPayment> {
+    const payment = await db.payment.findUniqueOrThrow({
+      where: { purchaseId },
+      select: {
+        id: true,
+        purchaseId: true,
+        providerChargeId: true,
+        amountCents: true,
+      },
+    });
+    return payment as ChargedPayment;
+  }
+
   /** O pagamento como o provedor o vê (RN02); `BadGatewayException` se ele falhar. */
   fetchPayment(providerChargeId: string): Promise<ProviderPayment | null> {
     return this.gateway.getPayment(providerChargeId);

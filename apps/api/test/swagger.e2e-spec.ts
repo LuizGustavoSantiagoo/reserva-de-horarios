@@ -241,6 +241,29 @@ describe('/docs-json (e2e)', () => {
     ).toEqual(['cancelCode']);
   });
 
+  it('POST /purchases/{id}/confirm é pública, documenta 200, 400, 404, 409 e 502 e o DTO de saída', () => {
+    const operation = document.paths['/purchases/{id}/confirm']?.post;
+
+    expect(operation?.security).toBeUndefined();
+    expect(Object.keys(operation?.responses ?? {})).toEqual(
+      expect.arrayContaining(['200', '400', '404', '409', '502']),
+    );
+    expect(JSON.stringify(operation?.responses?.['200'])).toContain(
+      '#/components/schemas/PurchaseCheckDto',
+    );
+    expect(JSON.stringify(operation?.responses?.['409'])).toContain(
+      'Esta compra não está aguardando pagamento.',
+    );
+    expect(JSON.stringify(operation?.responses?.['502'])).toContain(
+      'Não foi possível conferir o pagamento agora. Tente de novo.',
+    );
+    expect(
+      Object.keys(
+        document.components?.schemas?.PurchaseCheckDto?.properties ?? {},
+      ),
+    ).toEqual(['status', 'totalCents', 'slots', 'cancelCode']);
+  });
+
   it('POST /webhooks/mercadopago é pública e documenta 200 e 401', () => {
     const operation = document.paths['/webhooks/mercadopago']?.post;
 
