@@ -6,7 +6,7 @@ import { AppModule } from '../src/app.module.js';
 import { CLOCK } from '../src/common/clock.js';
 import type { Clock } from '../src/common/clock.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
-import { resetDatabase } from './helpers/db.js';
+import { createReservation, resetDatabase } from './helpers/db.js';
 import { withoutTimestamp } from './helpers/error-body.js';
 
 // 2030-06-02 é um domingo (weekday 0) e 2030-06-03, uma segunda (weekday 1).
@@ -17,6 +17,10 @@ const NOW = new Date('2030-06-02T09:00:00.000Z');
 // 8h de domingo e 14h de segunda em São Paulo.
 const SUNDAY_8AM = '2030-06-02T11:00:00.000Z';
 const MONDAY_2PM = '2030-06-03T17:00:00.000Z';
+// 9h de domingo em São Paulo.
+const SUNDAY_9AM = '2030-06-02T12:00:00.000Z';
+const BUSY_MESSAGE =
+  'Alguém está reservando estes horários agora. Eles podem voltar em instantes.';
 
 describe('pré-reserva (e2e)', () => {
   let app: INestApplication<App>;
@@ -174,6 +178,130 @@ describe('pré-reserva (e2e)', () => {
           slots: [{ priceCents: 12000 }],
         },
       });
+    });
+
+    it.each(['HELD', 'PENDING', 'CONFIRMED'] as const)(
+      'CA2: horário com reserva %s de outra compra sai em excluded, e o total soma só os que ficaram',
+      async (status) => {
+        await createReservation(prisma, {
+          courtId: court1,
+          startsAt: new Date(SUNDAY_8AM),
+          status,
+          holdExpiresAt: new Date('2030-06-02T09:03:00.000Z'),
+        });
+
+        const response = await request(app.getHttpServer())
+          .post('/purchases')
+          .send({
+            slots: [
+              { courtId: court1, startsAt: SUNDAY_8AM },
+              { courtId: court2, startsAt: MONDAY_2PM },
+            ],
+          })
+          .expect(201);
+
+        const { data } = response.body as {
+          data: { id: string } & Record<string, unknown>;
+        };
+        expect(data).toMatchObject({
+          totalCents: 9500,
+          slots: [{ courtId: court2, startsAt: MONDAY_2PM, priceCents: 9500 }],
+          excluded: [{ courtId: court1, startsAt: SUNDAY_8AM }],
+        });
+        const purchase = await prisma.purchase.findUniqueOrThrow({
+          where: { id: data.id },
+          include: { reservations: true },
+        });
+        expect(purchase.totalCents).toBe(9500);
+        expect(
+          purchase.reservations.map(({ courtId, startsAt }) => ({
+            courtId,
+            startsAt: startsAt.toISOString(),
+          })),
+        ).toEqual([{ courtId: court2, startsAt: MONDAY_2PM }]);
+      },
+    );
+
+    it('CA3: todos os horários ocupados → 409 e nenhuma compra gravada', async () => {
+      await createReservation(prisma, {
+        courtId: court1,
+        startsAt: new Date(SUNDAY_8AM),
+        status: 'HELD',
+        holdExpiresAt: new Date('2030-06-02T09:03:00.000Z'),
+      });
+
+      const response = await request(app.getHttpServer())
+        .post('/purchases')
+        .send({ slots: [{ courtId: court1, startsAt: SUNDAY_8AM }] })
+        .expect(409);
+
+      expect(withoutTimestamp(response.body)).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: BUSY_MESSAGE,
+        path: '/purchases',
+      });
+      // Só a compra que já ocupava o horário.
+      expect(await prisma.purchase.count()).toBe(1);
+      expect(await prisma.reservation.count()).toBe(1);
+    });
+
+    it('CA4: dois pedidos simultâneos pelo mesmo horário → só uma compra fica com ele, a outra o recebe em excluded', async () => {
+      const post = (slots: { courtId: string; startsAt: string }[]) =>
+        request(app.getHttpServer()).post('/purchases').send({ slots });
+
+      const responses = await Promise.all([
+        post([
+          { courtId: court1, startsAt: SUNDAY_8AM },
+          { courtId: court2, startsAt: MONDAY_2PM },
+        ]),
+        post([
+          { courtId: court1, startsAt: SUNDAY_8AM },
+          { courtId: court1, startsAt: SUNDAY_9AM },
+        ]),
+      ]);
+
+      expect(responses.map((r) => r.status)).toEqual([201, 201]);
+      const bodies = responses.map(
+        (r) =>
+          (
+            r.body as {
+              data: { slots: { startsAt: string }[]; excluded: unknown[] };
+            }
+          ).data,
+      );
+      const winners = bodies.filter((b) =>
+        b.slots.some((slot) => slot.startsAt === SUNDAY_8AM),
+      );
+      const losers = bodies.filter((b) =>
+        b.excluded.some(
+          (slot) =>
+            JSON.stringify(slot) ===
+            JSON.stringify({ courtId: court1, startsAt: SUNDAY_8AM }),
+        ),
+      );
+      expect(winners).toHaveLength(1);
+      expect(losers).toHaveLength(1);
+      expect(
+        await prisma.reservation.count({
+          where: { courtId: court1, startsAt: new Date(SUNDAY_8AM) },
+        }),
+      ).toBe(1);
+    });
+
+    it('CA4: dois pedidos simultâneos pelo único horário → um 201 e um 409, com uma compra só', async () => {
+      const post = () =>
+        request(app.getHttpServer())
+          .post('/purchases')
+          .send({ slots: [{ courtId: court1, startsAt: SUNDAY_8AM }] });
+
+      const responses = await Promise.all([post(), post()]);
+
+      expect(responses.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+        201, 409,
+      ]);
+      expect(await prisma.purchase.count()).toBe(1);
+      expect(await prisma.reservation.count()).toBe(1);
     });
 
     const INVALID_BODIES: {

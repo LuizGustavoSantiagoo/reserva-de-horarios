@@ -111,7 +111,7 @@ o nome). Os testes não a definem, então rodam com o fake.
   - Teste primeiro: e2e `POST /purchases` com dois horários livres → `201`, compra e reservas `HELD`, preços da agenda, `holdExpiresAt` = agora + 3 min (relógio fixo pelo `CLOCK`), grade mostrando `HELD`; corpo inválido (vazio, repetido, UUID ruim, `totalCents`) → `400` com `fields` e nada gravado. Falha: a rota não existe.
   - Arquivos previstos: `apps/api/src/purchases/purchases.controller.ts`, `purchases.service.ts`, `purchases.module.ts`, `dto/create-purchase.dto.ts`, `dto/purchase.dto.ts`, `schedules/schedules.service.ts`, `apps/api/test/purchases.e2e-spec.ts`.
 
-- [ ] **Tarefa 3 — Excluir da compra os horários já ocupados**
+- [x] **Tarefa 3 — Excluir da compra os horários já ocupados**
   - Cobre: CA2, CA3, CA4
   - Teste primeiro: e2e com um horário já `HELD` por outra compra → `201` com ele em `excluded` e total só dos outros; todos ocupados → `409` e nenhuma compra gravada; dois `POST /purchases` simultâneos (`Promise.all`) para o mesmo horário → só uma compra fica com ele. Falha: hoje o conflito derruba a transação inteira.
   - Arquivos previstos: `purchases.service.ts`, `apps/api/test/purchases.e2e-spec.ts`.

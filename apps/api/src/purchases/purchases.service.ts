@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import type { ReservationStatus } from '../../generated/prisma/enums.js';
 import { CLOCK } from '../common/clock.js';
 import type { Clock } from '../common/clock.js';
@@ -18,6 +18,10 @@ const OCCUPYING_STATUSES: ReservationStatus[] = [
   'PENDING',
   'CONFIRMED',
 ];
+
+/** CA3: todos os horários pedidos já estavam ocupados. */
+const SLOTS_TAKEN =
+  'Alguém está reservando estes horários agora. Eles podem voltar em instantes.';
 
 /** Prazo da pré-reserva (RN16). */
 const HOLD_MS = 3 * 60 * 1000;
@@ -39,7 +43,8 @@ export class PurchasesService {
 
   /**
    * Pré-reserva os horários pedidos por 3 minutos: a compra e uma reserva por
-   * horário, todas `HELD`, cada reserva com o preço da agenda (RN10).
+   * horário, todas `HELD`, cada reserva com o preço da agenda (RN10). Horário já
+   * ocupado sai em `excluded` (CA2); se nenhum sobra, 409 e nada gravado (CA3).
    */
   async create(slots: SlotRefDto[]): Promise<PurchaseDto> {
     const holdExpiresAt = new Date(this.clock.now().getTime() + HOLD_MS);
@@ -58,33 +63,58 @@ export class PurchasesService {
         return { courtId, startsAt: instant, priceCents };
       }),
     );
-    const totalCents = priced.reduce((sum, slot) => sum + slot.priceCents, 0);
-
-    const purchase = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.purchase.create({
-        data: { status: 'HELD', totalCents, holdExpiresAt },
-        select: { id: true },
-      });
-      await tx.reservation.createMany({
-        data: priced.map((slot) => ({
-          ...slot,
-          purchaseId: created.id,
-          status: 'HELD' as const,
-        })),
-      });
-      return created;
-    });
+    const { id, kept, totalCents } = await this.prisma.$transaction(
+      async (tx) => {
+        const created = await tx.purchase.create({
+          data: { status: 'HELD', totalCents: 0, holdExpiresAt },
+          select: { id: true },
+        });
+        // ON CONFLICT DO NOTHING sem alvo: o índice único parcial (RN01) descarta
+        // o horário ocupado sem abortar a transação, e o concorrente espera o commit.
+        await tx.reservation.createMany({
+          data: priced.map((slot) => ({
+            ...slot,
+            purchaseId: created.id,
+            status: 'HELD' as const,
+          })),
+          skipDuplicates: true,
+        });
+        const inserted = await tx.reservation.findMany({
+          where: { purchaseId: created.id },
+          select: { courtId: true, startsAt: true },
+        });
+        const keys = new Set(
+          inserted.map((r) => `${r.courtId}|${r.startsAt.getTime()}`),
+        );
+        const kept = priced.filter((slot) =>
+          keys.has(`${slot.courtId}|${slot.startsAt.getTime()}`),
+        );
+        // Lançar aqui desfaz a compra no rollback (CA3).
+        if (kept.length === 0) throw new ConflictException(SLOTS_TAKEN);
+        const totalCents = kept.reduce((sum, slot) => sum + slot.priceCents, 0);
+        await tx.purchase.update({
+          where: { id: created.id },
+          data: { totalCents },
+        });
+        return { id: created.id, kept, totalCents };
+      },
+    );
 
     return {
-      id: purchase.id,
+      id,
       holdExpiresAt: holdExpiresAt.toISOString(),
       totalCents,
-      slots: priced.map(({ courtId, startsAt, priceCents }) => ({
+      slots: kept.map(({ courtId, startsAt, priceCents }) => ({
         courtId,
         startsAt: startsAt.toISOString(),
         priceCents,
       })),
-      excluded: [],
+      excluded: priced
+        .filter((slot) => !kept.includes(slot))
+        .map(({ courtId, startsAt }) => ({
+          courtId,
+          startsAt: startsAt.toISOString(),
+        })),
     };
   }
 
