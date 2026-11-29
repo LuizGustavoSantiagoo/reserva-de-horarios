@@ -16,6 +16,7 @@ import { PrismaService } from '../src/prisma/prisma.service.js';
 import { resetDatabase } from './helpers/db.js';
 import { withoutTimestamp } from './helpers/error-body.js';
 import { hashCancelCode } from '../src/purchases/cancel-code.js';
+import { buildSignedNotice } from '../scripts/payment-simulation.js';
 
 const NOW = new Date('2030-06-02T09:00:00.000Z');
 // O `ts` do x-signature é em segundos.
@@ -512,5 +513,101 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
       expect(getPayment).toHaveBeenCalledTimes(2);
       await expectConfirmedOnce(['98765']);
     });
+  });
+});
+
+// CA15: o provedor local de verdade (sem dublê do PAYMENT_GATEWAY), com o aviso
+// montado pela mesma função do comando `npm run pix:pagar`.
+describe('Simular pagamento pelo provedor local (e2e)', () => {
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  const clock: Clock = { now: () => NOW };
+  let purchaseId: string;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(CLOCK)
+      .useValue(clock)
+      .compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+    prisma = app.get(PrismaService);
+  });
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+    const arena = await prisma.arena.create({
+      data: { name: 'Arena de Teste', address: 'Rua de Teste, 1' },
+    });
+    const courtId = (
+      await prisma.court.create({
+        data: { name: 'Quadra 1', arenaId: arena.id },
+      })
+    ).id;
+    await prisma.scheduleRule.create({
+      data: {
+        courtId,
+        weekday: 0,
+        startHour: 8,
+        endHour: 10,
+        priceCents: 8000,
+      },
+    });
+    const held = await request(app.getHttpServer())
+      .post('/purchases')
+      .send({ slots: [{ courtId, startsAt: SUNDAY_8AM }] })
+      .expect(201);
+    purchaseId = (held.body as { data: { id: string } }).data.id;
+    await request(app.getHttpServer())
+      .post(`/purchases/${purchaseId}/checkout`)
+      .send({ email: 'maria.silva@exemplo.com', phone: '11988887777' })
+      .expect(201);
+  });
+
+  it('com a marca de pago, o aviso assinado do comando confirma a compra', async () => {
+    const payment = await prisma.payment.update({
+      where: { purchaseId },
+      data: { simulatedPaidAt: NOW },
+    });
+    const notice = buildSignedNotice({
+      chargeId: payment.providerChargeId ?? '',
+      secret: SECRET,
+      port: '3000',
+      now: NOW,
+      eventId: 'simulado-1',
+    });
+    const { pathname, search } = new URL(notice.url);
+
+    await request(app.getHttpServer())
+      .post(pathname + search)
+      .set(notice.headers)
+      .send(notice.body)
+      .expect(200);
+
+    const purchase = await prisma.purchase.findUniqueOrThrow({
+      where: { id: purchaseId },
+      include: { payment: { include: { events: true } } },
+    });
+    expect(purchase.status).toBe('CONFIRMED');
+    expect(purchase.payment).toMatchObject({ status: 'APPROVED', paidAt: NOW });
+    expect(purchase.payment?.events.map((e) => e.providerEventId)).toEqual([
+      'simulado-1',
+    ]);
+  });
+
+  it('sem a marca, o Conferir pagamento responde PENDING', async () => {
+    const response = await request(app.getHttpServer())
+      .post(`/purchases/${purchaseId}/confirm`)
+      .expect(200);
+
+    expect(response.body).toMatchObject({ data: { status: 'PENDING' } });
+    expect(
+      (await prisma.purchase.findUniqueOrThrow({ where: { id: purchaseId } }))
+        .status,
+    ).toBe('PENDING');
   });
 });

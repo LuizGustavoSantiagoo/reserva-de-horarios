@@ -188,7 +188,7 @@ da Atividade 14 ("notificação assinada por você").
   - Teste primeiro: e2e com 6 `POST /confirm` seguidos da mesma origem → o 6º dá `429` com "Muitas tentativas. Aguarde um minuto e tente de novo." e o dublê é chamado 5 vezes; o e2e do login (5 a cada 10 min) continua passando. Falha: não há limite na rota.
   - Arquivos previstos: `apps/api/src/app.module.ts`, `auth/auth.module.ts`, `auth/auth.controller.ts`, `purchases.controller.ts`, `apps/api/test/purchases-status.e2e-spec.ts`.
 
-- [ ] **Tarefa 9 — Simular o pagamento pelo terminal**
+- [x] **Tarefa 9 — Simular o pagamento pelo terminal**
   - Cobre: CA15
   - Teste primeiro: unitário das partes puras do comando (montar o pedido assinado a partir da cobrança, recusar sem segredo ou sem Pix, não imprimir o segredo) e e2e mostrando que, com `simulatedPaidAt` gravado, um aviso assinado pelo mesmo `signWebhook` confirma a compra pelo provedor local real (sem dublê), e que sem a marca o `POST /confirm` responde `PENDING`. Falha: o comando e a marca não existem. A execução do comando contra a API no ar é demonstrada à mão.
   - Arquivos previstos: `apps/api/scripts/simular-pagamento.ts` (+ spec), `apps/api/package.json` (`pix:pagar`), `apps/api/test/webhooks.e2e-spec.ts`.
