@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, NetworkError, apiGet } from '@/api/client'
-import { getSlots, listCourts } from './grade.service'
+import { ApiError, NetworkError, apiGet, apiPost } from '@/api/client'
+import { createPurchase, getSlots, listCourts } from './grade.service'
 import { GradeRefusal } from './grade-refusal'
 
 // O cliente exige o endereço da API ao ser carregado; as classes de erro vêm dele de verdade.
@@ -11,13 +11,16 @@ vi.hoisted(() => {
 vi.mock('@/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/client')>()),
   apiGet: vi.fn<typeof apiGet>(),
+  apiPost: vi.fn<typeof apiPost>(),
 }))
 
 const apiGetMock = vi.mocked(apiGet)
+const apiPostMock = vi.mocked(apiPost)
 
 describe('grade.service', () => {
   afterEach(() => {
     apiGetMock.mockReset()
+    apiPostMock.mockReset()
   })
 
   it('listCourts pede as quadras ativas em /courts', async () => {
@@ -86,6 +89,37 @@ describe('grade.service', () => {
       const networkError = new NetworkError(new TypeError('fetch failed'))
       apiGetMock.mockRejectedValueOnce(networkError)
       await expect(getSlots('q1')).rejects.toBe(networkError)
+    })
+  })
+
+  describe('createPurchase (CA17)', () => {
+    const SLOTS = [
+      { courtId: 'q1', startsAt: '2026-11-22T11:00:00.000Z' },
+      { courtId: 'q2', startsAt: '2026-11-23T11:00:00.000Z' },
+    ]
+
+    it('pré-reserva os horários em POST /purchases só com courtId e startsAt, e devolve a compra', async () => {
+      const purchase = {
+        id: 'p1',
+        holdExpiresAt: '2026-11-22T10:03:00.000Z',
+        totalCents: 8000,
+        slots: [{ ...SLOTS[0], priceCents: 8000 }],
+        excluded: [SLOTS[1]],
+      }
+      apiPostMock.mockResolvedValue(purchase)
+
+      await expect(createPurchase(SLOTS)).resolves.toEqual(purchase)
+      expect(apiPostMock).toHaveBeenCalledWith('/purchases', { slots: SLOTS })
+    })
+
+    it('a recusa da API sai como veio, com a mensagem dela', async () => {
+      const conflict = new ApiError(
+        409,
+        'Alguém está reservando estes horários agora. Eles podem voltar em instantes.',
+      )
+      apiPostMock.mockRejectedValue(conflict)
+
+      await expect(createPurchase(SLOTS)).rejects.toBe(conflict)
     })
   })
 })

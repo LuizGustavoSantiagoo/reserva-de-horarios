@@ -5,7 +5,9 @@ import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 import CourtPicker from '../components/CourtPicker.vue'
 import DayPicker from '../components/DayPicker.vue'
 import SlotList from '../components/SlotList.vue'
-import { getSlots, listCourts } from '../services/grade.service'
+import { usePurchase } from '@/shared/composables/usePurchase'
+import { useSlotSelection } from '../composables/useSlotSelection'
+import { createPurchase, getSlots, listCourts } from '../services/grade.service'
 import type { Court, SlotGrid } from '../services/grade.service'
 import { GradeRefusal } from '../services/grade-refusal'
 
@@ -15,9 +17,15 @@ const courtId = ref<string>()
 const grid = ref<SlotGrid>()
 // Link recusado pela API (CA11): quadra não encontrada ou dia inválido ou passado.
 const refusal = ref<GradeRefusal>()
-// Horários marcados (CA8), com chave `courtId|startsAt`: valem para qualquer quadra e dia,
-// por isso a seleção sobrevive à troca de quadra ou de dia.
-const selection = ref(new Set<string>())
+// Horários marcados (CA16): sobrevivem à troca de quadra e de dia.
+const selection = useSlotSelection()
+const handoff = usePurchase()
+// Pré-reserva em andamento: o botão fica inerte, para não pedir os mesmos horários duas vezes.
+const reserving = ref(false)
+// Recusa do `POST /purchases` (CA17) ou o aviso que a tela de reserva deixou (CA18). O aviso
+// aparece uma vez: sai da memória assim que a grade o lê.
+const reserveMessage = ref(handoff.notice.value)
+handoff.notice.value = undefined
 // Falha de rede ou do servidor quando não há grade a mostrar (CA10): a tela mostra o erro e
 // "Tentar de novo". Guarda a mensagem do formato padrão da API.
 const loadError = ref<string>()
@@ -58,44 +66,27 @@ const dayLabel = computed(() =>
   grid.value ? dayFormat.format(new Date(`${grid.value.date}T00:00:00.000Z`)) : '',
 )
 
-function selectionKey(gridCourtId: string, startsAt: string): string {
-  return `${gridCourtId}|${startsAt}`
-}
-
 // Os horários marcados da grade em exibição, pelo `startsAt`, para a lista.
-const selectedInGrid = computed(() => {
-  const shown = grid.value
-  if (!shown) return new Set<string>()
-  return new Set(
-    shown.slots
-      .map((slot) => slot.startsAt)
-      .filter((startsAt) => selection.value.has(selectionKey(shown.courtId, startsAt))),
-  )
-})
-
-const selectionCount = computed(() =>
-  selection.value.size === 1
-    ? '1 horário selecionado'
-    : `${selection.value.size} horários selecionados`,
+const selectedInGrid = computed(() =>
+  grid.value ? selection.selectedIn(grid.value) : new Set<string>(),
 )
 
-// Só o horário livre entra na seleção; tocar de novo tira.
+const plural = (count: number) => (count === 1 ? '1 horário' : `${count} horários`)
+const selectionCount = computed(() =>
+  selection.count.value === 1
+    ? '1 horário selecionado'
+    : `${selection.count.value} horários selecionados`,
+)
+
 function toggleSlot(startsAt: string): void {
-  const shown = grid.value
-  const slot = shown?.slots.find((candidate) => candidate.startsAt === startsAt)
-  if (!shown || slot?.status !== 'FREE') return
-  const key = selectionKey(shown.courtId, startsAt)
-  if (selection.value.has(key)) selection.value.delete(key)
-  else selection.value.add(key)
+  if (grid.value) selection.toggle(grid.value, startsAt)
 }
 
 // Põe a grade na tela e tira da seleção os horários dela que deixaram de estar livres (CA9).
 // Vale para a atualização automática e para a volta a uma grade com seleção antiga.
 function showGrid(loaded: SlotGrid): void {
   grid.value = loaded
-  for (const slot of loaded.slots) {
-    if (slot.status !== 'FREE') selection.value.delete(selectionKey(loaded.courtId, slot.startsAt))
-  }
+  selection.prune(loaded)
 }
 
 const FALLBACK_ERROR_MESSAGE = 'Não foi possível carregar a grade.'
@@ -208,6 +199,28 @@ async function refreshGrid(): Promise<void> {
   }
 }
 
+// Pré-reserva os marcados e abre a tela de reserva (CA17). Recusada (todos ocupados, horário que
+// não pode ser reservado, rede), fica na grade com a mensagem da API e recarrega a grade, porque
+// os horários mudaram; a seleção fica, sem os que deixaram de estar livres.
+async function reserve(): Promise<void> {
+  if (reserving.value) return
+  reserving.value = true
+  reserveMessage.value = undefined
+  try {
+    handoff.purchase.value = await createPurchase(selection.slots())
+    handoff.courtNames.value = Object.fromEntries(
+      (courts.value ?? []).map((court) => [court.id, court.name]),
+    )
+    selection.clear()
+    await router.push({ name: 'reserva' })
+  } catch (error) {
+    reserveMessage.value = errorMessage(error)
+    await refreshGrid()
+  } finally {
+    reserving.value = false
+  }
+}
+
 const POLL_INTERVAL_MS = 15_000
 let pollTimer: ReturnType<typeof setInterval> | undefined
 
@@ -240,6 +253,15 @@ onUnmounted(() => {
       </div>
       <p class="text-corpo text-texto-suave">Escolha a quadra e o dia para ver o que está livre.</p>
     </header>
+    <p
+      v-if="reserveMessage"
+      data-test="reserve-message"
+      role="alert"
+      class="flex items-center gap-sm rounded-lg border border-desabilitado bg-superficie p-md text-corpo text-texto"
+    >
+      <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-perigo" />
+      {{ reserveMessage }}
+    </p>
     <p v-if="courts?.length === 0" class="text-legenda text-texto-suave">
       Nenhuma quadra disponível.
     </p>
@@ -313,6 +335,23 @@ onUnmounted(() => {
         </div>
       </div>
       <SlotList :slots="grid.slots" :selected="selectedInGrid" @toggle="toggleSlot" />
+      <!-- Estado "carregando" dos tokens: fundo normal, indicador, rótulo da ação, inerte. -->
+      <button
+        v-if="selection.count.value > 0"
+        type="button"
+        data-test="reserve"
+        :disabled="reserving"
+        :aria-busy="reserving"
+        class="flex min-h-11 items-center justify-center gap-sm self-stretch rounded-lg bg-primaria px-lg text-corpo font-semibold text-texto focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-primaria-escura enabled:hover:bg-primaria-escura enabled:hover:text-superficie disabled:cursor-progress sm:self-end"
+        @click="reserve"
+      >
+        <span
+          v-if="reserving"
+          aria-hidden="true"
+          class="size-4 animate-spin rounded-full border-2 border-texto border-t-transparent"
+        />
+        {{ reserving ? 'Reservando…' : `Reservar ${plural(selection.count.value)}` }}
+      </button>
     </section>
   </div>
 </template>

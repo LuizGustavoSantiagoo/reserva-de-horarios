@@ -16,6 +16,12 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/features/grade/pages/GradePage.vue'),
   },
   {
+    // A compra vem da grade, na memória; sem ela, a própria página volta à grade (CA17).
+    path: '/reserva',
+    name: 'reserva',
+    component: () => import('@/features/reserva/pages/ReservaPage.vue'),
+  },
+  {
     path: '/admin/login',
     name: 'admin-login',
     component: () => import('@/features/admin/pages/LoginPage.vue'),

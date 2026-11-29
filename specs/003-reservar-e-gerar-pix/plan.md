@@ -145,7 +145,7 @@ o nome). Os testes não a definem, então rodam com o fake.
     - **CA21:** dublê que expira a compra antes de responder → `409`, compra `EXPIRED`, `providerChargeId` guardado.
   - Arquivos previstos: `purchases.service.ts`, `purchases.controller.ts`, `apps/api/test/purchases.e2e-spec.ts`.
 
-- [ ] **Tarefa 9 — Selecionar horários na grade e abrir a tela de reserva**
+- [x] **Tarefa 9 — Selecionar horários na grade e abrir a tela de reserva**
   - Cobre: CA16, CA17, CA18
   - Teste primeiro: specs de componente:
     - seleção de livres sobrevive à troca de quadra e dia, e não-livres não selecionam;
