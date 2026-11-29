@@ -1,7 +1,7 @@
 # 🛠️ Architecture / Software Design Document
 
 **Projeto:** Reserva de Horários em Quadras de Areia
-**Versão:** 1.14.0
+**Versão:** 1.15.0
 **Última atualização:** 2026-11-29
 
 > 🤖 **O `prd.md` responde _o quê_ o produto faz. Este responde _onde as coisas
@@ -182,8 +182,10 @@ repassam o comando a cada app com `npm --prefix`.
    conferência de pagamento (para que o botão não vire uma enxurrada de consultas ao
    provedor).
 8. **Código de cancelamento (RN07).** Gerado com `crypto.randomBytes` (no mínimo 128
-   bits de aleatoriedade), mostrado uma única vez ao cliente e guardado **só como
-   hash**; a busca compara hashes.
+   bits de aleatoriedade), mostrado uma única vez ao cliente e guardado **como
+   hash**; a busca compara hashes. Como a confirmação acontece no servidor, sem a
+   pessoa na tela, uma **cópia temporária** fica gravada até a tela pedi-la por uma
+   rota `POST` própria, que a entrega e a apaga na mesma operação (US03).
 9. **Expiração por caminho único (RN03, RN16, RN17).** Um único
    `ExpirationService.expireDue()` — idempotente — marca como `EXPIRED` as
    pré-reservas com os 3 minutos vencidos e as compras pendentes com a cobrança
@@ -239,7 +241,8 @@ repassam o comando a cada app com `npm --prefix`.
     `JWT_EXPIRES_IN` é a validade do token em segundos (inteiro positivo), com padrão
     `28800` (8 h) quando ausente. `EXPIRACAO_CRON_ATIVO` (`true` ou `false`, padrão
     `true` quando ausente) liga o cron do item 9; só o `vitest.config.e2e.ts` a põe em
-    `false`. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
+    `false`. `PAGAMENTO_WEBHOOK_SECRET` é opcional sem `PAGAMENTO_ACCESS_TOKEN` e
+    **obrigatória** com ele: sem ela a API não sobe. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
     `prisma.config.ts` (export nomeado `adminSeedEnv`), e não entram no `ConfigModule`:
     a API não precisa delas para subir. O repositório tem só o `.env.example`, com nomes e
     valores fictícios; `.env` está no `.gitignore`. Em produção, os valores vivem nos
@@ -411,7 +414,7 @@ pastas. Não é página, componente nem service: é o callback de sessão expira
 | Pagamento | `Payment` | `id` (é a chave de idempotência da cobrança), `purchaseId`, `provider`, `providerChargeId` (único), `amountCents`, `status` (`CREATED` → `PENDING` nesta entrega; aprovação e recusa chegam com a US03), `pixQrCode`, `pixQrCodeBase64`, `expiresAt` (a validade **do sistema**, 15 min — RN03), `paidAt`, `isLate` |
 | Pagamento fora do prazo | `Payment.isLate` + reservas que não voltaram a `CONFIRMED` | marcado quando o aviso chega com a compra já expirada (RN18) |
 | Aviso de pagamento | `PaymentEvent` | `id`, `paymentId`, `providerEventId` (único), `type`, `payload`, `receivedAt` |
-| Código de cancelamento | `Purchase.cancelCodeHash` | só o hash; o código em claro aparece uma vez na tela e nunca é gravado |
+| Código de cancelamento | `Purchase.cancelCodeHash` (+ cópia temporária) | hash SHA-256 (único) do código sem hífens e em maiúsculas; a cópia em claro só existe até a primeira entrega à tela (item 8) |
 | Cliente | **sem entidade** — `Purchase.customerEmail` e `Purchase.customerPhone` | não há conta de cliente (RN05) |
 | Administrador / Operador (usuário do painel) | `AdminUser` | `id`, `email` (único, guardado sem espaços nas pontas e em minúsculas), `passwordHash`, `role` (`ADMIN` \| `OPERATOR`) |
 
@@ -577,6 +580,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | 2026-11-22 | 1.12.0 | Fechamento da US07 (#8): domínio `arena/` e as escritas de quadra em `courts/` (param `:id` validado por DTO) na linha nova do Mapa de Domínios (§6) |
 | 2026-11-27 | 1.13.0 | Spec da US02 (#3): provedor trocado de AbacatePay para **Mercado Pago** (Checkout Transparente, só Pix, credenciais de teste) por exigência da Atividade 14; cobrança com chave de idempotência = `Payment.id`; Pix com 30 min no gateway e 15 min no sistema; webhook pela assinatura `x-signature` do Mercado Pago; variáveis `PAGAMENTO_*`; `Purchase.customerName` vira `customerEmail` (RN05) e `Payment` guarda o QR do Pix |
 | 2026-11-29 | 1.14.0 | Fechamento da US02 (#3): exclusividade por `createMany` com `skipDuplicates` e releitura no lugar do `P2002` (§2.1, item 4); exceção do `@Res({ passthrough: true })` para escolher entre 201 e 200 (item 5); `EXPIRACAO_CRON_ATIVO` (item 11); `shared/` com `usePurchase` e `PixPanel` e `composables/` dentro de um domínio (§3); linha de reserva e pagamento no Mapa de Domínios (§6) |
+| 2026-11-29 | 1.15.0 | Spec da US03 (#4): cópia temporária do código de cancelamento até a primeira entrega à tela (§2.1, item 8, e glossário §5.1); `PAGAMENTO_WEBHOOK_SECRET` obrigatória quando há `PAGAMENTO_ACCESS_TOKEN` (item 11) |
 
 ---
 
