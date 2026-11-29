@@ -138,7 +138,7 @@ da Atividade 14 ("notificação assinada por você").
   - Teste primeiro: unitário do `MercadoPagoGateway.getPayment` com o SDK dublado: aprovado com centavos arredondados (19.99 → 1999), `external_reference`, 404 → `null`, falha → `BadGatewayException` com a causa no log e sem o token. Unitário do `FakePaymentGateway.getPayment`: `pending` sem `simulatedPaidAt`, `approved` com ele, `null` para cobrança desconhecida. Falha: o método não existe.
   - Arquivos previstos: `apps/api/src/payments/payment-gateway.ts`, `mercado-pago.gateway.ts`, `fake-payment.gateway.ts`, `payments.module.ts` (+ specs).
 
-- [ ] **Tarefa 3 — Recusar aviso sem assinatura válida**
+- [x] **Tarefa 3 — Recusar aviso sem assinatura válida**
   - Cobre: CA2, CA6
   - Teste primeiro: unitário de `signWebhook` contra o `WebhookSignatureValidator` do SDK. E2e de `POST /webhooks/mercadopago` com o gateway dublado: sem `x-signature`, assinatura errada, segredo errado, `ts` a 6 min do relógio fixo e `data.id` trocado → `401`, dublê não chamado, nada no banco; aviso assinado de tipo `merchant_order` → `200`, dublê não chamado. Falha: a rota não existe.
   - Arquivos previstos: `apps/api/src/payments/webhook-signature.ts` (+ spec), `payments.service.ts`, `apps/api/src/purchases/webhooks.controller.ts`, `purchases.module.ts`, `apps/api/test/webhooks.e2e-spec.ts`.

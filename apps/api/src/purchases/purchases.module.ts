@@ -7,10 +7,11 @@ import { SchedulesModule } from '../schedules/schedules.module.js';
 import { ExpirationService } from './expiration.service.js';
 import { PurchasesController } from './purchases.controller.js';
 import { PurchasesService } from './purchases.service.js';
+import { WebhooksController } from './webhooks.controller.js';
 
 @Module({
   imports: [CourtsModule, SchedulesModule, BlocksModule, PaymentsModule],
-  controllers: [PurchasesController],
+  controllers: [PurchasesController, WebhooksController],
   providers: [PurchasesService, ExpirationService, clockProvider],
   exports: [PurchasesService],
 })

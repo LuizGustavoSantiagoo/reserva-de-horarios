@@ -1,7 +1,13 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '../../generated/prisma/client.js';
+import { CLOCK } from '../common/clock.js';
+import type { Clock } from '../common/clock.js';
+import type { Env } from '../config/env.validation.js';
 import { PAYMENT_GATEWAY } from './payment-gateway.js';
 import type { PaymentGateway, PixCharge } from './payment-gateway.js';
+import { isAuthenticWebhook } from './webhook-signature.js';
+import type { WebhookToVerify } from './webhook-signature.js';
 
 /** O que o checkout precisa do `Payment` para pedir a cobrança. */
 export interface ChargeablePayment {
@@ -27,7 +33,25 @@ export interface StoredPix {
 export class PaymentsService {
   constructor(
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
+    private readonly config: ConfigService<Env, true>,
+    @Inject(CLOCK) private readonly clock: Clock,
   ) {}
+
+  /** Aviso autêntico ou `401`: roda antes de qualquer outra coisa do webhook (CA2). */
+  verifyWebhook(
+    signature: Pick<WebhookToVerify, 'xSignature' | 'xRequestId' | 'dataId'>,
+  ): void {
+    const authentic = isAuthenticWebhook({
+      ...signature,
+      secret: this.config.get('PAGAMENTO_WEBHOOK_SECRET', { infer: true }),
+      now: this.clock.now(),
+    });
+    if (!authentic) {
+      throw new UnauthorizedException(
+        'Aviso de pagamento sem assinatura válida.',
+      );
+    }
+  }
 
   /** O `Payment` da compra, criado `CREATED` se ainda não existe: o `id` dele é a chave de idempotência. */
   ensureCreated(

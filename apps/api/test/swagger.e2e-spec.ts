@@ -201,6 +201,18 @@ describe('/docs-json (e2e)', () => {
     ]);
   });
 
+  it('POST /webhooks/mercadopago é pública e documenta 200 e 401', () => {
+    const operation = document.paths['/webhooks/mercadopago']?.post;
+
+    expect(operation?.security).toBeUndefined();
+    expect(Object.keys(operation?.responses ?? {})).toEqual(
+      expect.arrayContaining(['200', '401']),
+    );
+    expect(JSON.stringify(operation?.responses?.['401'])).toContain(
+      'Aviso de pagamento sem assinatura válida.',
+    );
+  });
+
   it.each([
     { rota: 'GET /', path: '/', method: 'get' },
     { rota: 'GET /courts', path: '/courts', method: 'get' },
