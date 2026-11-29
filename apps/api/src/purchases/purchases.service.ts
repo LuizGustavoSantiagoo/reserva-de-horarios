@@ -9,6 +9,7 @@ import { BlocksService } from '../blocks/blocks.service.js';
 import { CLOCK } from '../common/clock.js';
 import type { Clock } from '../common/clock.js';
 import { CourtsService } from '../courts/courts.service.js';
+import { PaymentsService } from '../payments/payments.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SchedulesService } from '../schedules/schedules.service.js';
 import {
@@ -17,7 +18,9 @@ import {
   saoPauloHourToInstant,
   weekdayOf,
 } from '../slots/sao-paulo-time.js';
+import type { CheckoutDto } from './dto/checkout.dto.js';
 import type { SlotRefDto } from './dto/create-purchase.dto.js';
+import type { PixDto } from './dto/pix.dto.js';
 import type { PurchaseDto } from './dto/purchase.dto.js';
 
 /** Status que ocupam o horário: os mesmos do índice único parcial (architecture §2.1, item 4). */
@@ -32,6 +35,8 @@ const SLOTS_TAKEN =
   'Alguém está reservando estes horários agora. Eles podem voltar em instantes.';
 
 const COURT_NOT_FOUND = 'quadra não encontrada';
+
+const PURCHASE_NOT_FOUND = 'compra não encontrada';
 
 /** Data e hora da mensagem do CA5 no relógio de São Paulo, ex.: "29/11/2026 08:00". */
 const slotDateTime = new Intl.DateTimeFormat('pt-BR', {
@@ -49,6 +54,9 @@ interface PricedSlot {
 /** Prazo da pré-reserva (RN16). */
 const HOLD_MS = 3 * 60 * 1000;
 
+/** Validade do Pix no sistema (RN03); a do gateway (30 min) é do adapter. */
+const PIX_MS = 15 * 60 * 1000;
+
 /** O que a grade pública precisa saber de uma reserva — nunca o telefone (RN06). */
 export interface ActiveReservation {
   startsAt: Date;
@@ -64,6 +72,7 @@ export class PurchasesService {
     private readonly schedules: SchedulesService,
     private readonly blocks: BlocksService,
     @Inject(CLOCK) private readonly clock: Clock,
+    private readonly payments: PaymentsService,
   ) {}
 
   /**
@@ -130,6 +139,52 @@ export class PurchasesService {
           courtId,
           startsAt: startsAt.toISOString(),
         })),
+    };
+  }
+
+  /**
+   * Gera o Pix da compra pré-reservada (CA9): grava o contato e o `Payment`
+   * `CREATED` antes de chamar o gateway (o `id` dele é a chave de idempotência),
+   * e com a resposta passa `Payment`, compra e reservas a `PENDING`.
+   */
+  async checkout(id: string, { email, phone }: CheckoutDto): Promise<PixDto> {
+    const found = await this.prisma.purchase.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+    if (!found) throw new NotFoundException(PURCHASE_NOT_FOUND);
+
+    const payment = await this.prisma.$transaction(async (tx) => {
+      const { totalCents } = await tx.purchase.update({
+        where: { id },
+        data: { customerEmail: email, customerPhone: phone },
+        select: { totalCents: true },
+      });
+      return this.payments.ensureCreated(tx, id, totalCents);
+    });
+
+    const charge = await this.payments.requestPixCharge(payment, email);
+    const expiresAt = new Date(this.clock.now().getTime() + PIX_MS);
+    // Compra antes das reservas: a mesma ordem de travas do ExpirationService.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.purchase.updateMany({
+        where: { id, status: 'HELD' },
+        data: { status: 'PENDING' },
+      });
+      await tx.reservation.updateMany({
+        where: { purchaseId: id, status: 'HELD' },
+        data: { status: 'PENDING' },
+      });
+      await this.payments.markPending(tx, payment.id, charge, expiresAt);
+    });
+    // TODO #4: a confirmação do pagamento (webhook e Conferir pagamento) leva a compra de PENDING a CONFIRMED.
+
+    return {
+      purchaseId: id,
+      totalCents: payment.amountCents,
+      expiresAt: expiresAt.toISOString(),
+      pixQrCode: charge.pixQrCode,
+      pixQrCodeBase64: charge.pixQrCodeBase64,
     };
   }
 

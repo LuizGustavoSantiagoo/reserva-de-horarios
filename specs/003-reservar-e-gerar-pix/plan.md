@@ -131,7 +131,7 @@ o nome). Os testes não a definem, então rodam com o fake.
   - Teste primeiro: unitário da factory (sem token → `FakePaymentGateway`; com token → `MercadoPagoGateway`); unitário do `MercadoPagoGateway` com o cliente do SDK dublado, provando reais a partir de centavos, `date_of_expiration` de 30 min, `external_reference`, `idempotencyKey` e `BadGatewayException` na falha; `validateEnv` aceitando a variável ausente. Passo técnico: destrava a Tarefa 7.
   - Arquivos previstos: `apps/api/src/payments/` (`payment-gateway.ts`, `fake-payment.gateway.ts`, `mercado-pago.gateway.ts`, `payments.module.ts` + specs), `schema.prisma` + migration (`Payment`), `config/env.validation.ts`, `apps/api/.env.example`, `package.json` (`mercadopago`).
 
-- [ ] **Tarefa 7 — Gerar o Pix da compra pré-reservada**
+- [x] **Tarefa 7 — Gerar o Pix da compra pré-reservada**
   - Cobre: CA9, CA10, CA13
   - Teste primeiro: e2e `POST /purchases/:id/checkout` com o gateway trocado por dublê → `201` com o Pix, e-mail/telefone normalizados na compra, `Payment` `PENDING` com `providerChargeId`, `expiresAt` = +15 min, compra e reservas `PENDING`, e o dublê recebendo o total do banco, o e-mail, o `external_reference` e o `Payment.id` como chave; corpo inválido ou com `amount` → `400` sem chamar o dublê; id inexistente → `404`, não-UUID → `400`. Falha: a rota não existe.
   - Arquivos previstos: `purchases.controller.ts`, `purchases.service.ts`, `dto/checkout.dto.ts`, `dto/pix.dto.ts`, `purchases.module.ts`, `apps/api/test/purchases.e2e-spec.ts`.

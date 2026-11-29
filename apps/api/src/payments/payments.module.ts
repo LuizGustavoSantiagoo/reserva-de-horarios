@@ -8,6 +8,7 @@ import { FakePaymentGateway } from './fake-payment.gateway.js';
 import { MercadoPagoGateway } from './mercado-pago.gateway.js';
 import { PAYMENT_GATEWAY } from './payment-gateway.js';
 import type { PaymentGateway } from './payment-gateway.js';
+import { PaymentsService } from './payments.service.js';
 
 // Teto por tentativa; o padrão do SDK é 60 s, longo demais para quem espera o Pix na tela.
 const GATEWAY_TIMEOUT_MS = 5000;
@@ -35,7 +36,9 @@ export function createPaymentGateway(
       inject: [ConfigService, CLOCK],
       useFactory: createPaymentGateway,
     },
+    PaymentsService,
   ],
-  exports: [PAYMENT_GATEWAY],
+  // Só o service: quem está fora de payments/ não fala com o gateway nem com a tabela Payment.
+  exports: [PaymentsService],
 })
 export class PaymentsModule {}

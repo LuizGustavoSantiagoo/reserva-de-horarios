@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Param, Post } from '@nestjs/common';
 import {
   ApiExtraModels,
   ApiOperation,
@@ -7,12 +7,14 @@ import {
   getSchemaPath,
 } from '@nestjs/swagger';
 import { Public } from '../common/auth/public.decorator.js';
+import { CheckoutDto, PurchaseIdParamDto } from './dto/checkout.dto.js';
 import { CreatePurchaseDto } from './dto/create-purchase.dto.js';
+import { PixDto } from './dto/pix.dto.js';
 import { PurchaseDto } from './dto/purchase.dto.js';
 import { PurchasesService } from './purchases.service.js';
 
 @ApiTags('purchases')
-@ApiExtraModels(PurchaseDto)
+@ApiExtraModels(PurchaseDto, PixDto)
 @Controller('purchases')
 export class PurchasesController {
   constructor(private readonly purchases: PurchasesService) {}
@@ -53,5 +55,45 @@ export class PurchasesController {
   })
   create(@Body() body: CreatePurchaseDto): Promise<PurchaseDto> {
     return this.purchases.create(body.slots);
+  }
+
+  @Public()
+  @Post(':id/checkout')
+  @ApiOperation({
+    summary:
+      'Gera o Pix da compra pré-reservada (rota pública); o valor é o total gravado, nunca o do corpo',
+  })
+  @ApiResponse({
+    status: 201,
+    description:
+      'O Pix (copia e cola e QR em base64), o total e a validade de 15 minutos, dentro do envelope `data`; a compra e as reservas passam a `PENDING`',
+    schema: {
+      type: 'object',
+      properties: { data: { $ref: getSchemaPath(PixDto) } },
+    },
+  })
+  @ApiResponse({
+    status: 400,
+    description:
+      '`id` que não é UUID, e-mail ou telefone em branco ou inválido, ou campo não declarado (ex.: `amount`, `totalCents`), com cada campo que falhou em `fields`; nada é gravado e o gateway não é chamado',
+  })
+  @ApiResponse({
+    status: 404,
+    description: '"compra não encontrada"; o gateway não é chamado',
+  })
+  @ApiResponse({
+    status: 502,
+    description:
+      '"Não foi possível gerar o Pix agora. Tente de novo." — o gateway falhou ou não respondeu',
+  })
+  @ApiResponse({
+    status: 500,
+    description: 'Erro interno, no formato único de erro',
+  })
+  checkout(
+    @Param() params: PurchaseIdParamDto,
+    @Body() body: CheckoutDto,
+  ): Promise<PixDto> {
+    return this.purchases.checkout(params.id, body);
   }
 }

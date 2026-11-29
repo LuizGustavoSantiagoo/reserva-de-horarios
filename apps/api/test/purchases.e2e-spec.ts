@@ -5,6 +5,11 @@ import type { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
 import { CLOCK } from '../src/common/clock.js';
 import type { Clock } from '../src/common/clock.js';
+import { PAYMENT_GATEWAY } from '../src/payments/payment-gateway.js';
+import type {
+  PaymentGateway,
+  PixChargeInput,
+} from '../src/payments/payment-gateway.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { createReservation, resetDatabase } from './helpers/db.js';
 import { withoutTimestamp } from './helpers/error-body.js';
@@ -26,6 +31,9 @@ describe('pré-reserva (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   const clock: Clock = { now: () => NOW };
+  // Dublê do gateway: cada teste diz o que ele faz e confere com o que foi chamado.
+  const createPixCharge = vi.fn<PaymentGateway['createPixCharge']>();
+  const gateway: PaymentGateway = { provider: 'duble', createPixCharge };
   let court1: string;
   let court2: string;
 
@@ -33,6 +41,8 @@ describe('pré-reserva (e2e)', () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(CLOCK)
       .useValue(clock)
+      .overrideProvider(PAYMENT_GATEWAY)
+      .useValue(gateway)
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
@@ -44,6 +54,7 @@ describe('pré-reserva (e2e)', () => {
   });
 
   beforeEach(async () => {
+    createPixCharge.mockReset();
     await resetDatabase(prisma);
     const arena = await prisma.arena.create({
       data: { name: 'Arena de Teste', address: 'Rua de Teste, 1' },
@@ -491,5 +502,259 @@ describe('pré-reserva (e2e)', () => {
         expect(await prisma.reservation.count()).toBe(0);
       },
     );
+  });
+
+  describe('POST /purchases/:id/checkout', () => {
+    const PIX = {
+      providerChargeId: 'cobranca-123',
+      pixQrCode: '00020126-copia-e-cola',
+      pixQrCodeBase64: 'iVBORw0KGgo=',
+    };
+    const VALID_BODY = {
+      email: '  Maria.Silva@Exemplo.COM ',
+      phone: '+55 (11) 98888-7777',
+    };
+
+    /** Pré-reserva dois horários pela própria API: o total (17500) vem da agenda. */
+    async function holdPurchase(): Promise<string> {
+      const response = await request(app.getHttpServer())
+        .post('/purchases')
+        .send({
+          slots: [
+            { courtId: court1, startsAt: SUNDAY_8AM },
+            { courtId: court2, startsAt: MONDAY_2PM },
+          ],
+        })
+        .expect(201);
+      return (response.body as { data: { id: string } }).data.id;
+    }
+
+    it('CA9: grava o contato e o Payment antes do gateway, gera o Pix e deixa a compra PENDING por 15 minutos', async () => {
+      const purchaseId = await holdPurchase();
+      // O que existia no banco no instante da chamada ao gateway.
+      let paymentsAtCall: unknown[] = [];
+      let purchaseAtCall: unknown;
+      createPixCharge.mockImplementation(async () => {
+        paymentsAtCall = await prisma.payment.findMany();
+        purchaseAtCall = await prisma.purchase.findUnique({
+          where: { id: purchaseId },
+        });
+        return PIX;
+      });
+
+      const response = await request(app.getHttpServer())
+        .post(`/purchases/${purchaseId}/checkout`)
+        .send(VALID_BODY)
+        .expect(201);
+
+      const expiresAt = '2030-06-02T09:15:00.000Z';
+      expect(response.body).toEqual({
+        data: {
+          purchaseId,
+          totalCents: 17500,
+          expiresAt,
+          pixQrCode: PIX.pixQrCode,
+          pixQrCodeBase64: PIX.pixQrCodeBase64,
+        },
+      });
+
+      // Item 2: o Payment CREATED, com o total do banco, já existia na chamada.
+      expect(paymentsAtCall).toEqual([
+        expect.objectContaining({
+          purchaseId,
+          provider: 'duble',
+          amountCents: 17500,
+          status: 'CREATED',
+          providerChargeId: null,
+        }),
+      ]);
+      expect(purchaseAtCall).toMatchObject({
+        customerEmail: 'maria.silva@exemplo.com',
+        customerPhone: '11988887777',
+      });
+
+      // Item 3: total do banco, e-mail informado, a compra e o Payment.id como chave.
+      const payment = await prisma.payment.findUniqueOrThrow({
+        where: { purchaseId },
+      });
+      expect(createPixCharge).toHaveBeenCalledTimes(1);
+      expect(createPixCharge).toHaveBeenCalledWith({
+        idempotencyKey: payment.id,
+        amountCents: 17500,
+        payerEmail: 'maria.silva@exemplo.com',
+        externalReference: purchaseId,
+      } satisfies PixChargeInput);
+
+      // Item 4: o Payment guarda o Pix e vira PENDING; compra e reservas também.
+      expect(payment).toMatchObject({
+        provider: 'duble',
+        providerChargeId: PIX.providerChargeId,
+        amountCents: 17500,
+        status: 'PENDING',
+        pixQrCode: PIX.pixQrCode,
+        pixQrCodeBase64: PIX.pixQrCodeBase64,
+        expiresAt: new Date(expiresAt),
+      });
+      const purchase = await prisma.purchase.findUniqueOrThrow({
+        where: { id: purchaseId },
+        include: { reservations: true },
+      });
+      expect(purchase).toMatchObject({
+        status: 'PENDING',
+        customerEmail: 'maria.silva@exemplo.com',
+        customerPhone: '11988887777',
+      });
+      expect(purchase.reservations.map((r) => r.status)).toEqual([
+        'PENDING',
+        'PENDING',
+      ]);
+    });
+
+    it('CA9: telefone fixo de 10 dígitos, sem +55, é aceito e guardado só com os dígitos', async () => {
+      const purchaseId = await holdPurchase();
+      createPixCharge.mockResolvedValue(PIX);
+
+      await request(app.getHttpServer())
+        .post(`/purchases/${purchaseId}/checkout`)
+        .send({ email: 'ana@exemplo.com', phone: '(11) 3333-4444' })
+        .expect(201);
+
+      const purchase = await prisma.purchase.findUniqueOrThrow({
+        where: { id: purchaseId },
+      });
+      expect(purchase.customerPhone).toBe('1133334444');
+    });
+
+    const INVALID_CHECKOUTS: {
+      caso: string;
+      body: Record<string, unknown>;
+      field: string;
+    }[] = [
+      { caso: 'sem e-mail', body: { phone: VALID_BODY.phone }, field: 'email' },
+      {
+        caso: 'e-mail em branco',
+        body: { ...VALID_BODY, email: '   ' },
+        field: 'email',
+      },
+      {
+        caso: 'e-mail inválido',
+        body: { ...VALID_BODY, email: 'maria@' },
+        field: 'email',
+      },
+      {
+        caso: 'e-mail com mais de 254 caracteres',
+        body: {
+          ...VALID_BODY,
+          email: `${'a'.repeat(64)}@${'b'.repeat(186)}.com`,
+        },
+        field: 'email',
+      },
+      {
+        caso: 'sem telefone',
+        body: { email: VALID_BODY.email },
+        field: 'phone',
+      },
+      {
+        caso: 'telefone em branco',
+        body: { ...VALID_BODY, phone: '' },
+        field: 'phone',
+      },
+      {
+        caso: 'telefone com 9 dígitos',
+        body: { ...VALID_BODY, phone: '(11) 8888-777' },
+        field: 'phone',
+      },
+      {
+        caso: 'telefone com 12 dígitos',
+        body: { ...VALID_BODY, phone: '119888877770' },
+        field: 'phone',
+      },
+      {
+        caso: 'telefone com letras',
+        body: { ...VALID_BODY, phone: '11 9888-7777a' },
+        field: 'phone',
+      },
+      {
+        caso: 'amount no corpo',
+        body: { ...VALID_BODY, amount: 1 },
+        field: 'amount',
+      },
+      {
+        caso: 'totalCents no corpo',
+        body: { ...VALID_BODY, totalCents: 1 },
+        field: 'totalCents',
+      },
+    ];
+
+    it.each(INVALID_CHECKOUTS)(
+      'CA10: $caso → 400 com fields, nada gravado e o gateway sem chamada',
+      async ({ body, field }) => {
+        const purchaseId = await holdPurchase();
+
+        const response = await request(app.getHttpServer())
+          .post(`/purchases/${purchaseId}/checkout`)
+          .send(body)
+          .expect(400);
+
+        const error = response.body as {
+          fields?: Record<string, string[]>;
+        } & Record<string, unknown>;
+        expect(withoutTimestamp(error)).toMatchObject({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: 'Dados inválidos.',
+          path: `/purchases/${purchaseId}/checkout`,
+        });
+        expect(Object.keys(error.fields ?? {})).toEqual([field]);
+        expect(createPixCharge).not.toHaveBeenCalled();
+        expect(await prisma.payment.count()).toBe(0);
+        expect(
+          await prisma.purchase.findUniqueOrThrow({
+            where: { id: purchaseId },
+          }),
+        ).toMatchObject({
+          status: 'HELD',
+          customerEmail: null,
+          customerPhone: null,
+        });
+      },
+    );
+
+    it('CA13: compra inexistente → 404 "compra não encontrada" e o gateway sem chamada', async () => {
+      const id = '00000000-0000-4000-8000-000000000000';
+
+      const response = await request(app.getHttpServer())
+        .post(`/purchases/${id}/checkout`)
+        .send(VALID_BODY)
+        .expect(404);
+
+      expect(withoutTimestamp(response.body)).toEqual({
+        statusCode: 404,
+        error: 'Not Found',
+        message: 'compra não encontrada',
+        path: `/purchases/${id}/checkout`,
+      });
+      expect(createPixCharge).not.toHaveBeenCalled();
+      expect(await prisma.payment.count()).toBe(0);
+    });
+
+    it('CA13: id que não é UUID → 400 apontando o campo id e o gateway sem chamada', async () => {
+      const response = await request(app.getHttpServer())
+        .post('/purchases/compra-1/checkout')
+        .send(VALID_BODY)
+        .expect(400);
+
+      const error = response.body as {
+        fields?: Record<string, string[]>;
+      } & Record<string, unknown>;
+      expect(withoutTimestamp(error)).toMatchObject({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: 'Dados inválidos.',
+        path: '/purchases/compra-1/checkout',
+      });
+      expect(Object.keys(error.fields ?? {})).toEqual(['id']);
+      expect(createPixCharge).not.toHaveBeenCalled();
+    });
   });
 });

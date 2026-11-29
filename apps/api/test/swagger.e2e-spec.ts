@@ -168,6 +168,34 @@ describe('/docs-json (e2e)', () => {
     );
   });
 
+  it('POST /purchases/{id}/checkout é pública, documenta 201, 400, 404 e 502 e os DTOs de entrada e saída', () => {
+    const operation = document.paths['/purchases/{id}/checkout']
+      ?.post as Operation & { requestBody?: unknown };
+
+    expect(operation?.security).toBeUndefined();
+    expect(Object.keys(operation?.responses ?? {})).toEqual(
+      expect.arrayContaining(['201', '400', '404', '502']),
+    );
+    expect(JSON.stringify(operation?.requestBody)).toContain(
+      '#/components/schemas/CheckoutDto',
+    );
+    expect(JSON.stringify(operation?.responses?.['201'])).toContain(
+      '#/components/schemas/PixDto',
+    );
+    expect(
+      Object.keys(document.components?.schemas?.CheckoutDto?.properties ?? {}),
+    ).toEqual(['email', 'phone']);
+    expect(
+      Object.keys(document.components?.schemas?.PixDto?.properties ?? {}),
+    ).toEqual([
+      'purchaseId',
+      'totalCents',
+      'expiresAt',
+      'pixQrCode',
+      'pixQrCodeBase64',
+    ]);
+  });
+
   it.each([
     { rota: 'GET /', path: '/', method: 'get' },
     { rota: 'GET /courts', path: '/courts', method: 'get' },

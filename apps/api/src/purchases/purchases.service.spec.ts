@@ -2,6 +2,7 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import type { BlocksService } from '../blocks/blocks.service.js';
 import { systemClock } from '../common/clock.js';
 import type { CourtsService } from '../courts/courts.service.js';
+import type { PaymentsService } from '../payments/payments.service.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import type { SchedulesService } from '../schedules/schedules.service.js';
 import { PurchasesService } from './purchases.service.js';
@@ -32,6 +33,7 @@ describe('PurchasesService.create (CA5)', () => {
       { findPriceCents } as unknown as SchedulesService,
       { listBlockedStarts } as unknown as BlocksService,
       { now: () => NOW },
+      {} as PaymentsService,
     );
     return {
       service,
@@ -184,6 +186,7 @@ describe('PurchasesService', () => {
       {} as SchedulesService,
       {} as BlocksService,
       systemClock,
+      {} as PaymentsService,
     ).listActiveReservations('quadra-1', [eight, nine]);
 
     expect(reservations).toEqual([
