@@ -13,7 +13,7 @@ const OCCUPYING_STATUSES: ReservationStatus[] = [
 export interface ActiveReservation {
   startsAt: Date;
   status: ReservationStatus;
-  customerName: string | null;
+  customerEmail: string | null;
 }
 
 @Injectable()
@@ -38,13 +38,13 @@ export class PurchasesService {
       select: {
         startsAt: true,
         status: true,
-        purchase: { select: { customerName: true } },
+        purchase: { select: { customerEmail: true } },
       },
     });
     return reservations.map(({ startsAt, status, purchase }) => ({
       startsAt,
       status,
-      customerName: purchase.customerName,
+      customerEmail: purchase.customerEmail,
     }));
   }
 }

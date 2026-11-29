@@ -101,7 +101,7 @@ o nome). Os testes não a definem, então rodam com o fake.
 
 ## Tarefas
 
-- [ ] **Tarefa 1 — Trocar o primeiro nome pela parte do e-mail na grade**
+- [x] **Tarefa 1 — Trocar o primeiro nome pela parte do e-mail na grade**
   - Cobre: CA15
   - Teste primeiro: `email-local-part.spec.ts` (`joao.silva@x.com` → `joao.silva`); e2e de `GET /courts/:id/slots` com reserva `CONFIRMED` montada no banco, esperando `reservedBy` sem `@` e sem telefone; `SlotItem.spec.ts` esperando "Reservado" e o texto embaixo. Falham porque o campo hoje é `firstName`/`customerName`.
   - Arquivos previstos: `apps/api/prisma/schema.prisma` + migration, `apps/api/src/slots/email-local-part.ts` (sai `first-name.ts`), `slots.service.ts`, `dto/slot-grid.dto.ts`, `purchases/purchases.service.ts`, `apps/api/test/slots.e2e-spec.ts`, `apps/web/src/features/grade/services/grade.service.ts`, `components/SlotItem.vue` e specs.

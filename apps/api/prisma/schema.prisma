@@ -62,7 +62,7 @@ model Block {
 
 model Purchase {
   id             String            @id @default(uuid()) @db.Uuid
-  customerName   String?
+  customerEmail  String?
   customerPhone  String?
   status         ReservationStatus
   totalCents     Int

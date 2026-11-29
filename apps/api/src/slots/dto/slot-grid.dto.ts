@@ -22,11 +22,11 @@ export class SlotDto {
   status: SlotStatus;
 
   @ApiPropertyOptional({
-    example: 'Maria',
+    example: 'joao.silva',
     description:
-      'Primeiro nome de quem reservou; só existe em `RESERVED`. A rota pública nunca devolve telefone nem nome completo',
+      'Parte do e-mail antes do @ de quem reservou; só existe em `RESERVED`. A rota pública nunca devolve telefone nem o e-mail inteiro',
   })
-  firstName?: string;
+  reservedBy?: string;
 }
 
 /** A grade de uma quadra em um dia. */

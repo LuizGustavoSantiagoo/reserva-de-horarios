@@ -350,7 +350,7 @@ describe('GradePage', () => {
             startsAt: `${day}T1${i}:00:00.000Z`,
             endsAt: `${day}T1${i + 1}:00:00.000Z`,
             status,
-            ...(status === 'RESERVED' ? { firstName: 'Maria' } : {}),
+            ...(status === 'RESERVED' ? { reservedBy: 'joao.silva' } : {}),
           })),
         }
       })

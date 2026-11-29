@@ -15,8 +15,8 @@ export interface Slot {
   startsAt: string
   endsAt: string
   status: SlotStatus
-  /** Primeiro nome de quem reservou; só vem em `RESERVED`. */
-  firstName?: string
+  /** Parte do e-mail antes do @ de quem reservou; só vem em `RESERVED`. */
+  reservedBy?: string
 }
 
 export interface SlotGrid {
