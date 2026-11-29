@@ -6,6 +6,8 @@ export interface Env {
   JWT_SECRET: string;
   /** Validade do JWT, em segundos. */
   JWT_EXPIRES_IN: number;
+  /** Liga o cron que expira pré-reserva vencida. Só os e2e o desligam. */
+  EXPIRACAO_CRON_ATIVO: boolean;
 }
 
 // 8 horas: um turno de trabalho no painel.
@@ -38,6 +40,21 @@ function readJwtExpiresIn(config: Record<string, unknown>): number {
   return Number(value);
 }
 
+// Ausente = ligado: é o único caminho de expiração, e produção não precisa configurar nada.
+function readExpiracaoCronAtivo(config: Record<string, unknown>): boolean {
+  const value = config['EXPIRACAO_CRON_ATIVO'];
+
+  if (value === undefined) return true;
+
+  if (value !== 'true' && value !== 'false') {
+    throw new Error(
+      'Variável de ambiente inválida: EXPIRACAO_CRON_ATIVO deve ser true ou false',
+    );
+  }
+
+  return value === 'true';
+}
+
 // Usada pelo ConfigModule no boot: variável obrigatória faltando derruba a API na subida.
 export function validateEnv(config: Record<string, unknown>): Env {
   return {
@@ -45,5 +62,6 @@ export function validateEnv(config: Record<string, unknown>): Env {
     CORS_ORIGIN: requireVariable(config, 'CORS_ORIGIN'),
     JWT_SECRET: requireVariable(config, 'JWT_SECRET'),
     JWT_EXPIRES_IN: readJwtExpiresIn(config),
+    EXPIRACAO_CRON_ATIVO: readExpiracaoCronAtivo(config),
   };
 }

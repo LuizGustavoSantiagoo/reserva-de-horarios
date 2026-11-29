@@ -231,9 +231,11 @@ repassam o comando a cada app com `npm --prefix`.
     `process.env` fora do módulo de configuração e do `prisma.config.ts`. Variáveis,
     só pelo **nome**: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `JWT_SECRET`,
     `JWT_EXPIRES_IN`, `PAGAMENTO_ACCESS_TOKEN`, `PAGAMENTO_WEBHOOK_SECRET`,
-    `CORS_ORIGIN`, `PORT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`. `JWT_EXPIRES_IN` é a
-    validade do token em segundos (inteiro positivo), com padrão `28800` (8 h) quando
-    ausente. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
+    `CORS_ORIGIN`, `PORT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `EXPIRACAO_CRON_ATIVO`.
+    `JWT_EXPIRES_IN` é a validade do token em segundos (inteiro positivo), com padrão
+    `28800` (8 h) quando ausente. `EXPIRACAO_CRON_ATIVO` (`true` ou `false`, padrão
+    `true` quando ausente) liga o cron do item 9; só o `vitest.config.e2e.ts` a põe em
+    `false`. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
     `prisma.config.ts` (export nomeado `adminSeedEnv`), e não entram no `ConfigModule`:
     a API não precisa delas para subir. O repositório tem só o `.env.example`, com nomes e
     valores fictícios; `.env` está no `.gitignore`. Em produção, os valores vivem nos

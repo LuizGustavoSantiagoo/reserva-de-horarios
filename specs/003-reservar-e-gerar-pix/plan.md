@@ -121,7 +121,7 @@ o nome). Os testes não a definem, então rodam com o fake.
   - Teste primeiro: unitário do `PurchasesService` com dublês dos services e e2e para cada caso (bloqueado, já iniciado, quadra inativa, quadra inexistente → `404`, fora da agenda) → `409` com a mensagem e nenhuma compra, nem com os outros horários.
   - Arquivos previstos: `purchases.service.ts`, `purchases.service.spec.ts`, `apps/api/test/purchases.e2e-spec.ts`.
 
-- [ ] **Tarefa 5 — Expirar a pré-reserva vencida**
+- [x] **Tarefa 5 — Expirar a pré-reserva vencida**
   - Cobre: CA7
   - Teste primeiro: e2e chamando `ExpirationService.expireDue()` direto, com compra `HELD` vencida (vira `EXPIRED`, com as reservas, e o horário fica livre na grade), `HELD` no prazo (intacta) e `PENDING` vencida (intacta); segunda chamada não muda nada. Falha: o service não existe.
   - Arquivos previstos: `apps/api/src/purchases/expiration.service.ts` (+ spec), `purchases.module.ts`, `app.module.ts`, `package.json` (`@nestjs/schedule`).
