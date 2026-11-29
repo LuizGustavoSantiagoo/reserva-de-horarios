@@ -290,6 +290,11 @@ export class PurchasesService {
       this.logger.warn(`Aviso da cobrança ${chargeId} sem id: ignorado.`);
       return;
     }
+    // Só o aviso cuja consulta deu certo é registrado: o que levou 502 volta a ser processado.
+    if (await this.payments.isEventRecorded(this.prisma, String(eventId))) {
+      this.logger.warn(`Aviso ${eventId} repetido: ignorado.`);
+      return;
+    }
 
     const payment = await this.payments.findByProviderCharge(
       this.prisma,

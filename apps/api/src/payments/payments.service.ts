@@ -181,6 +181,18 @@ export class PaymentsService {
     return this.gateway.getPayment(providerChargeId);
   }
 
+  /** Se o aviso com este `id` já foi registrado: o repetido não muda nada (CA4). */
+  async isEventRecorded(
+    db: Prisma.TransactionClient,
+    providerEventId: string,
+  ): Promise<boolean> {
+    const event = await db.paymentEvent.findUnique({
+      where: { providerEventId },
+      select: { id: true },
+    });
+    return event !== null;
+  }
+
   /** Registra o aviso; o repetido em corrida cai no `ON CONFLICT DO NOTHING` em vez de dar 500. */
   async recordEvent(
     tx: Prisma.TransactionClient,

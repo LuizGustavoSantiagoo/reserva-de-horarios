@@ -10,6 +10,7 @@ import type {
   PaymentGateway,
   ProviderPayment,
 } from '../src/payments/payment-gateway.js';
+import { PaymentsService } from '../src/payments/payments.service.js';
 import { signWebhook } from '../src/payments/webhook-signature.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 import { resetDatabase } from './helpers/db.js';
@@ -54,7 +55,9 @@ function body(type: string) {
 describe('POST /webhooks/mercadopago (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
-  const clock: Clock = { now: () => NOW };
+  // Mutável para o CA4 provar que o aviso repetido não regrava o `paidAt`.
+  let now = NOW;
+  const clock: Clock = { now: () => now };
   const getPayment = vi.fn<PaymentGateway['getPayment']>();
   const createPixCharge = vi.fn<PaymentGateway['createPixCharge']>();
   const gateway: PaymentGateway = {
@@ -66,6 +69,8 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
   let courtId: string;
   // O motivo da não confirmação vai para o log (CA3): o `logger.warn` do serviço.
   const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+  // Conta as confirmações gravadas (CA4): só o `confirmPaid` que passou da trava de PENDING o chama.
+  const markApproved = vi.spyOn(PaymentsService.prototype, 'markApproved');
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -81,11 +86,14 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
 
   afterAll(async () => {
     warn.mockRestore();
+    markApproved.mockRestore();
     await app?.close();
   });
 
   beforeEach(async () => {
+    now = NOW;
     warn.mockClear();
+    markApproved.mockClear();
     getPayment.mockReset();
     createPixCharge.mockReset();
     await resetDatabase(prisma);
@@ -139,12 +147,12 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
   }
 
   /** O aviso autêntico de tipo `payment` da cobrança, como o Mercado Pago manda. */
-  function notify(dataId = CHARGE_ID) {
+  function notify(dataId = CHARGE_ID, eventId = 98765) {
     return request(app.getHttpServer())
       .post(`/webhooks/mercadopago?data.id=${dataId}&type=payment`)
       .set('x-signature', signed({ dataId }))
       .set('x-request-id', REQUEST_ID)
-      .send({ ...body('payment'), data: { id: dataId } });
+      .send({ ...body('payment'), id: eventId, data: { id: dataId } });
   }
 
   /** O que o provedor responde quando o Pix da compra caiu. */
@@ -408,5 +416,101 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
     expect(response.body).toMatchObject({ statusCode: 502 });
     expect(await snapshot()).toEqual(before);
     expect(await prisma.paymentEvent.count()).toBe(0);
+  });
+
+  describe('CA4: o mesmo pagamento confirmado uma vez só', () => {
+    /** Uma confirmação só: uma gravação, um código, o `paidAt` do relógio fixo e um `PaymentEvent` por `id`. */
+    async function expectConfirmedOnce(eventIds: string[]) {
+      // O hash e o paidAt sozinhos não pegam uma segunda gravação em corrida.
+      expect(markApproved).toHaveBeenCalledOnce();
+      const purchase = await snapshot();
+      expect(purchase.status).toBe('CONFIRMED');
+      expect(purchase.payment).toMatchObject({
+        status: 'APPROVED',
+        paidAt: NOW,
+      });
+      expect(purchase.cancelCodeHash).toBe(
+        hashCancelCode(purchase.cancelCodePending ?? ''),
+      );
+      expect(
+        purchase.payment?.events.map((e) => e.providerEventId).sort(),
+      ).toEqual(eventIds);
+      return purchase;
+    }
+
+    it('mesmo aviso duas vezes em sequência → 200 e 200, o segundo reconhecido como repetido sem consultar o provedor', async () => {
+      getPayment.mockResolvedValue(approved());
+
+      await notify().expect(200);
+      const first = await snapshot();
+      // Se o repetido regravasse, o paidAt seria outro.
+      now = new Date(NOW.getTime() + 60_000);
+      const response = await notify().expect(200);
+
+      expect(response.body).toEqual({ data: null });
+      expect(getPayment).toHaveBeenCalledOnce();
+      expect(await expectConfirmedOnce(['98765'])).toEqual(first);
+      expect(warn).toHaveBeenCalledExactlyOnceWith(
+        `Aviso 98765 repetido: ignorado.`,
+      );
+    });
+
+    it('dois avisos de id diferente do mesmo pagamento em sequência → 200 e 200, uma confirmação e um evento por id', async () => {
+      getPayment.mockResolvedValue(approved());
+
+      await notify(CHARGE_ID, 1001).expect(200);
+      const first = await snapshot();
+      now = new Date(NOW.getTime() + 60_000);
+      await notify(CHARGE_ID, 1002).expect(200);
+
+      const after = await expectConfirmedOnce(['1001', '1002']);
+      expect({ ...after, payment: { ...after.payment, events: [] } }).toEqual({
+        ...first,
+        payment: { ...first.payment, events: [] },
+      });
+    });
+
+    it.each([
+      { caso: 'mesmo aviso', eventIds: [98765, 98765], ids: ['98765'] },
+      {
+        caso: 'dois avisos de id diferente',
+        eventIds: [1001, 1002],
+        ids: ['1001', '1002'],
+      },
+    ])(
+      '$caso em Promise.all → todos 200, uma confirmação e um evento por id',
+      async ({ eventIds, ids }) => {
+        // O dublê segura a primeira consulta até a segunda chegar: os dois
+        // avisos passam da checagem do id antes de algum ser registrado.
+        let release!: () => void;
+        const bothCalled = new Promise<void>((resolve) => (release = resolve));
+        getPayment.mockImplementation(async () => {
+          if (getPayment.mock.calls.length === 2) release();
+          await bothCalled;
+          return approved();
+        });
+
+        const responses = await Promise.all(
+          eventIds.map((eventId) => notify(CHARGE_ID, eventId)),
+        );
+
+        expect(responses.map((r) => r.status)).toEqual([200, 200]);
+        expect(getPayment).toHaveBeenCalledTimes(2);
+        await expectConfirmedOnce(ids);
+      },
+    );
+
+    it('aviso que levou 502 não é tratado como repetido no reenvio', async () => {
+      getPayment.mockRejectedValueOnce(
+        new BadGatewayException('Não foi possível consultar o pagamento.'),
+      );
+      getPayment.mockResolvedValueOnce(approved());
+
+      await notify().expect(502);
+      await notify().expect(200);
+
+      expect(getPayment).toHaveBeenCalledTimes(2);
+      await expectConfirmedOnce(['98765']);
+    });
   });
 });

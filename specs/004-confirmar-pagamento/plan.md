@@ -153,7 +153,7 @@ da Atividade 14 ("notificação assinada por você").
     Falha: o webhook ainda não consulta nem confirma.
   - Arquivos previstos: `apps/api/src/purchases/cancel-code.ts` (+ spec), `purchases.service.ts`, `webhooks.controller.ts`, `apps/api/src/payments/payments.service.ts`, `apps/api/test/webhooks.e2e-spec.ts`.
 
-- [ ] **Tarefa 5 — Processar o mesmo aviso uma vez só**
+- [x] **Tarefa 5 — Processar o mesmo aviso uma vez só**
   - Cobre: CA4
   - Teste primeiro: e2e enviando o mesmo aviso aprovado duas vezes, e dois avisos de `id` diferente do mesmo pagamento, em sequência e com `Promise.all`. Resultado: uma confirmação, o mesmo `cancelCodeHash` e o mesmo `paidAt`, um `PaymentEvent` por `id`, e todas as respostas `200`. Falha: sem a checagem do `providerEventId`, o segundo aviso consulta e regrava, ou o `create` do evento repetido dá 500.
   - Arquivos previstos: `purchases.service.ts`, `apps/api/src/payments/payments.service.ts`, `apps/api/test/webhooks.e2e-spec.ts`.
