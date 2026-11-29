@@ -1,4 +1,6 @@
+import { systemClock } from '../common/clock.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
+import type { SchedulesService } from '../schedules/schedules.service.js';
 import { PurchasesService } from './purchases.service.js';
 
 describe('PurchasesService', () => {
@@ -16,6 +18,8 @@ describe('PurchasesService', () => {
 
     const reservations = await new PurchasesService(
       prisma,
+      {} as SchedulesService,
+      systemClock,
     ).listActiveReservations('quadra-1', [eight, nine]);
 
     expect(reservations).toEqual([

@@ -106,7 +106,7 @@ o nome). Os testes não a definem, então rodam com o fake.
   - Teste primeiro: `email-local-part.spec.ts` (`joao.silva@x.com` → `joao.silva`); e2e de `GET /courts/:id/slots` com reserva `CONFIRMED` montada no banco, esperando `reservedBy` sem `@` e sem telefone; `SlotItem.spec.ts` esperando "Reservado" e o texto embaixo. Falham porque o campo hoje é `firstName`/`customerName`.
   - Arquivos previstos: `apps/api/prisma/schema.prisma` + migration, `apps/api/src/slots/email-local-part.ts` (sai `first-name.ts`), `slots.service.ts`, `dto/slot-grid.dto.ts`, `purchases/purchases.service.ts`, `apps/api/test/slots.e2e-spec.ts`, `apps/web/src/features/grade/services/grade.service.ts`, `components/SlotItem.vue` e specs.
 
-- [ ] **Tarefa 2 — Pré-reservar horários livres**
+- [x] **Tarefa 2 — Pré-reservar horários livres**
   - Cobre: CA1, CA6
   - Teste primeiro: e2e `POST /purchases` com dois horários livres → `201`, compra e reservas `HELD`, preços da agenda, `holdExpiresAt` = agora + 3 min (relógio fixo pelo `CLOCK`), grade mostrando `HELD`; corpo inválido (vazio, repetido, UUID ruim, `totalCents`) → `400` com `fields` e nada gravado. Falha: a rota não existe.
   - Arquivos previstos: `apps/api/src/purchases/purchases.controller.ts`, `purchases.service.ts`, `purchases.module.ts`, `dto/create-purchase.dto.ts`, `dto/purchase.dto.ts`, `schedules/schedules.service.ts`, `apps/api/test/purchases.e2e-spec.ts`.

@@ -84,3 +84,8 @@ export function weekdayOf(date: string): number {
   const [year, month, day] = parseDate(date);
   return new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 }
+
+/** A hora (0–23) que o relógio de São Paulo marca naquele instante. */
+export function saoPauloHour(instant: Date): number {
+  return wallTimeAt(instant).hour;
+}

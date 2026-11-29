@@ -19,4 +19,22 @@ export class SchedulesService {
       select: { startHour: true, endHour: true },
     });
   }
+
+  /** O preço da faixa da agenda em que cai a hora cheia `hour` daquele dia da semana; `null` fora da agenda. */
+  async findPriceCents(
+    courtId: string,
+    weekday: number,
+    hour: number,
+  ): Promise<number | null> {
+    const rule = await this.prisma.scheduleRule.findFirst({
+      where: {
+        courtId,
+        weekday,
+        startHour: { lte: hour },
+        endHour: { gt: hour },
+      },
+      select: { priceCents: true },
+    });
+    return rule?.priceCents ?? null;
+  }
 }
