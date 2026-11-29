@@ -2,7 +2,7 @@
 
 **Projeto:** Reserva de Horários em Quadras de Areia
 **Versão:** 1.10.0
-**Última atualização:** 2026-11-27
+**Última atualização:** 2026-11-29
 
 > 🤖 **Este documento é a fonte da verdade sobre o QUE o produto faz.** Regra de
 > negócio que não estiver aqui não existe — nem para a equipe, nem para a IA.

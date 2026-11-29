@@ -2,7 +2,7 @@
 
 **Projeto:** Reserva de Horários em Quadras de Areia
 **Versão:** 1.14.0
-**Última atualização:** 2026-11-27
+**Última atualização:** 2026-11-29
 
 > 🤖 **O `prd.md` responde _o quê_ o produto faz. Este responde _onde as coisas
 > moram e como se chamam_.** Detalhe de tela — rota, componente, contrato —
@@ -187,7 +187,7 @@ repassam o comando a cada app com `npm --prefix`.
 9. **Expiração por caminho único (RN03, RN16, RN17).** Um único
    `ExpirationService.expireDue()` — idempotente — marca como `EXPIRED` as
    pré-reservas com os 3 minutos vencidos e as compras pendentes com a cobrança
-   vencida. Ele roda por **cron do `@nestjs/schedule` a cada minuto**, dentro da
+   vencida (esta última parte chega com a US04, #5). Ele roda por **cron do `@nestjs/schedule` a cada minuto**, dentro da
    API; nenhum outro código expira reserva. A grade pública confia **só no status
    gravado**: reserva `HELD` ou `PENDING` com o prazo vencido continua ocupando o
    horário até o `ExpirationService` marcá-la como `EXPIRED`. Assim a grade nunca
@@ -195,7 +195,7 @@ repassam o comando a cada app com `npm --prefix`.
    horário ficar ocupado até cerca de um minuto além do prazo; com a API hibernada
    ninguém lê a grade, e o cron volta a rodar quando ela acorda.
 10. **Integração de pagamento (ID20, ID21, RN20).** Fronteira única:
-    - Interface `PaymentGateway` (criar cobrança Pix, consultar pagamento) no
+    - Interface `PaymentGateway` (criar cobrança Pix; consultar pagamento chega com a US03) no
       módulo `payments/`. Duas implementações: `MercadoPagoGateway` e
       `FakePaymentGateway` (provedor local). A escolha é feita por configuração:
       **sem `PAGAMENTO_ACCESS_TOKEN` definida, entra o fake** — é o que roda em
@@ -209,7 +209,7 @@ repassam o comando a cada app com `npm --prefix`.
       leva o `id` da `Purchase`.
     - O **pedido é criado no servidor**: o valor é a soma dos preços gravados nas
       reservas (RN10), nunca um valor vindo do cliente.
-    - **Webhook** em rota pública dedicada (`@Public()`), com a verificação
+    - **Webhook (US03)** em rota pública dedicada (`@Public()`), com a verificação
       **antes de qualquer mudança de estado**: a assinatura do cabeçalho
       `x-signature` (`ts` e `v1`) é conferida pelo `WebhookSignatureValidator` do
       SDK — HMAC-SHA256 do manifesto `id:[data.id];request-id:[x-request-id];ts:[ts];`
