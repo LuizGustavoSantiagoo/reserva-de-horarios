@@ -1,16 +1,24 @@
 import {
   ConflictException,
+  GoneException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import type { Prisma } from '../../generated/prisma/client.js';
 import type { ReservationStatus } from '../../generated/prisma/enums.js';
 import { BlocksService } from '../blocks/blocks.service.js';
 import { CLOCK } from '../common/clock.js';
 import type { Clock } from '../common/clock.js';
 import { CourtsService } from '../courts/courts.service.js';
 import { PaymentsService } from '../payments/payments.service.js';
-import type { StoredPix } from '../payments/payments.service.js';
+import type {
+  ChargedPayment,
+  StoredPix,
+} from '../payments/payments.service.js';
+import type { ProviderPayment } from '../payments/payment-gateway.js';
+import type { WebhookToVerify } from '../payments/webhook-signature.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SchedulesService } from '../schedules/schedules.service.js';
 import {
@@ -19,10 +27,14 @@ import {
   saoPauloHourToInstant,
   weekdayOf,
 } from '../slots/sao-paulo-time.js';
+import { generateCancelCode, hashCancelCode } from './cancel-code.js';
 import type { CheckoutDto } from './dto/checkout.dto.js';
 import type { SlotRefDto } from './dto/create-purchase.dto.js';
+import type { CancelCodeDto } from './dto/cancel-code.dto.js';
 import type { PixDto } from './dto/pix.dto.js';
 import type { PurchaseDto } from './dto/purchase.dto.js';
+import type { PurchaseCheckDto } from './dto/purchase-check.dto.js';
+import type { PurchaseStatusDto } from './dto/purchase-status.dto.js';
 
 /** Status que ocupam o horário: os mesmos do índice único parcial (architecture §2.1, item 4). */
 const OCCUPYING_STATUSES: ReservationStatus[] = [
@@ -42,6 +54,13 @@ const PURCHASE_NOT_FOUND = 'compra não encontrada';
 /** CA8: a pré-reserva venceu (ou a compra já foi encerrada). */
 const HOLD_EXPIRED =
   'O prazo da pré-reserva acabou. Escolha os horários de novo.';
+
+/** CA7: o código só é entregue de compra confirmada, e uma vez só. */
+const NOT_CONFIRMED = 'Esta compra ainda não foi confirmada.';
+const CODE_DELIVERED = 'O código de cancelamento já foi entregue.';
+
+/** CA12: só a compra PENDING é conferida no provedor. */
+const NOT_AWAITING_PAYMENT = 'Esta compra não está aguardando pagamento.';
 
 /** Data e hora da mensagem do CA5 no relógio de São Paulo, ex.: "29/11/2026 08:00". */
 const slotDateTime = new Intl.DateTimeFormat('pt-BR', {
@@ -69,8 +88,39 @@ export interface ActiveReservation {
   customerEmail: string | null;
 }
 
+/** O aviso do Mercado Pago como chegou: cabeçalhos, query e corpo crus. */
+export interface PaymentNotice extends Pick<
+  WebhookToVerify,
+  'xSignature' | 'xRequestId' | 'dataId'
+> {
+  type: string | undefined;
+  body: Record<string, unknown>;
+}
+
+/**
+ * Por que a resposta do provedor não confirma a compra (CA3), ou `null` se
+ * confirma: aprovado, da compra, da cobrança e do valor gravados.
+ */
+function notConfirmedReason(
+  payment: ChargedPayment,
+  provided: ProviderPayment | null,
+): string | null {
+  if (!provided) return 'o provedor não encontrou o pagamento';
+  if (provided.status !== 'approved')
+    return `pagamento com status ${provided.status}`;
+  if (provided.externalReference !== payment.purchaseId)
+    return 'external_reference de outra compra';
+  if (provided.id !== payment.providerChargeId)
+    return 'id do pagamento diferente da cobrança';
+  if (provided.amountCents !== payment.amountCents)
+    return 'valor diferente do gravado';
+  return null;
+}
+
 @Injectable()
 export class PurchasesService {
+  private readonly logger = new Logger(PurchasesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly courts: CourtsService,
@@ -228,9 +278,185 @@ export class PurchasesService {
     });
     // TODO #5: um pagamento tardio do Pix da compra vencida no CA21 é a RN18.
     if (!outcome) throw new ConflictException(HOLD_EXPIRED);
-    // TODO #4: a confirmação do pagamento (webhook e Conferir pagamento) leva a compra de PENDING a CONFIRMED.
 
     return { pix: this.toPix(id, outcome.stored), created: outcome.created };
+  }
+
+  /**
+   * O aviso de pagamento (US03), na ordem do plano: assinatura (401) antes de
+   * tudo; tipo diferente de `payment` e cobrança não gravada → nada; consulta ao
+   * provedor (502 se falhar, sem registrar); e numa transação o registro do
+   * aviso e, se o provedor confirma, a confirmação da compra (CA1, CA3, CA5).
+   */
+  async processPaymentNotice({
+    type,
+    body,
+    ...signature
+  }: PaymentNotice): Promise<void> {
+    this.payments.verifyWebhook(signature);
+    if (type !== 'payment') return;
+    const chargeId = signature.dataId as string; // a assinatura passou, então veio
+    const eventId = body.id;
+    if (typeof eventId !== 'string' && typeof eventId !== 'number') {
+      this.logger.warn(`Aviso da cobrança ${chargeId} sem id: ignorado.`);
+      return;
+    }
+    // Só o aviso cuja consulta deu certo é registrado: o que levou 502 volta a ser processado.
+    if (await this.payments.isEventRecorded(this.prisma, String(eventId))) {
+      this.logger.warn(`Aviso ${eventId} repetido: ignorado.`);
+      return;
+    }
+
+    const payment = await this.payments.findByProviderCharge(
+      this.prisma,
+      chargeId,
+    );
+    if (!payment) {
+      this.logger.warn(`Aviso de cobrança desconhecida ${chargeId}: ignorado.`);
+      return;
+    }
+    const provided = await this.payments.fetchPayment(chargeId);
+    const reason = notConfirmedReason(payment, provided);
+
+    const confirmed = await this.prisma.$transaction(async (tx) => {
+      await this.payments.recordEvent(tx, payment.id, {
+        providerEventId: String(eventId),
+        type,
+        payload: body as Prisma.InputJsonValue,
+      });
+      return reason === null
+        ? this.confirmPaid(tx, payment.purchaseId, this.clock.now())
+        : false;
+    });
+    if (!confirmed) {
+      this.logger.warn(
+        `Aviso ${eventId} não confirmou a compra ${payment.purchaseId}: ${reason ?? 'compra não está PENDING'}.`,
+      );
+    }
+  }
+
+  /**
+   * Confirmar a compra (US03), o método único do aviso e do botão: compra e
+   * reservas de `PENDING` a `CONFIRMED`, `Payment` `APPROVED` com `paidAt` e o
+   * código de cancelamento, em hash e na cópia temporária. Só grava se a compra
+   * ainda está `PENDING`; devolve se gravou.
+   */
+  async confirmPaid(
+    tx: Prisma.TransactionClient,
+    purchaseId: string,
+    paidAt: Date,
+  ): Promise<boolean> {
+    const cancelCode = generateCancelCode();
+    // Compra antes das reservas: a mesma ordem de travas do checkout e da expiração.
+    const { count } = await tx.purchase.updateMany({
+      where: { id: purchaseId, status: 'PENDING' },
+      data: {
+        status: 'CONFIRMED',
+        cancelCodeHash: hashCancelCode(cancelCode),
+        cancelCodePending: cancelCode,
+      },
+    });
+    // TODO #5: pagamento aprovado de compra já EXPIRED é a RN18; aqui não confirma.
+    if (count === 0) return false;
+    await tx.reservation.updateMany({
+      where: { purchaseId, status: 'PENDING' },
+      data: { status: 'CONFIRMED' },
+    });
+    await this.payments.markApproved(tx, purchaseId, paidAt);
+    return true;
+  }
+
+  /** A situação da compra para a tela de espera (CA7). Só lê. */
+  async getStatus(id: string): Promise<PurchaseStatusDto> {
+    const found = await this.prisma.purchase.findUnique({
+      where: { id },
+      // `select` explícito: e-mail, telefone e pagamento não saem do banco (RN06).
+      select: {
+        status: true,
+        totalCents: true,
+        reservations: {
+          select: { courtId: true, startsAt: true, priceCents: true },
+          orderBy: { startsAt: 'asc' },
+        },
+      },
+    });
+    if (!found) throw new NotFoundException(PURCHASE_NOT_FOUND);
+    return {
+      status: found.status,
+      totalCents: found.totalCents,
+      slots: found.reservations.map(({ startsAt, ...slot }) => ({
+        ...slot,
+        startsAt: startsAt.toISOString(),
+      })),
+    };
+  }
+
+  /**
+   * O botão Conferir pagamento (CA10–CA13): consulta o provedor pela cobrança
+   * gravada e, se ela foi paga, confirma pelo mesmo `confirmPaid` do aviso e
+   * entrega o código na resposta. Compra `CONFIRMED` responde sem consultar;
+   * outro status que não `PENDING` → 409. Falha do provedor → 502 do gateway.
+   */
+  async confirmByCheck(id: string): Promise<PurchaseCheckDto> {
+    const found = await this.prisma.purchase.findUnique({
+      where: { id },
+      select: { status: true },
+    });
+    if (!found) throw new NotFoundException(PURCHASE_NOT_FOUND);
+    if (found.status === 'CONFIRMED') return this.getStatus(id);
+    if (found.status !== 'PENDING')
+      throw new ConflictException(NOT_AWAITING_PAYMENT);
+
+    const payment = await this.payments.findChargeOfPurchase(this.prisma, id);
+    const provided = await this.payments.fetchPayment(payment.providerChargeId);
+    if (notConfirmedReason(payment, provided) !== null)
+      return this.getStatus(id);
+
+    // Quem chega depois (o aviso venceu a corrida) não grava e não recebe o código (CA11).
+    const cancelCode = await this.prisma.$transaction(async (tx) =>
+      (await this.confirmPaid(tx, id, this.clock.now()))
+        ? this.takeCancelCode(tx, id)
+        : null,
+    );
+    const status: PurchaseCheckDto = await this.getStatus(id);
+    if (cancelCode) status.cancelCode = cancelCode;
+    return status;
+  }
+
+  /** Entrega o código de cancelamento uma vez só (CA7); a compra precisa estar `CONFIRMED`. */
+  async deliverCancelCode(id: string): Promise<CancelCodeDto> {
+    return this.prisma.$transaction(async (tx) => {
+      const found = await tx.purchase.findUnique({
+        where: { id },
+        select: { status: true },
+      });
+      if (!found) throw new NotFoundException(PURCHASE_NOT_FOUND);
+      if (found.status !== 'CONFIRMED')
+        throw new ConflictException(NOT_CONFIRMED);
+      const cancelCode = await this.takeCancelCode(tx, id);
+      if (!cancelCode) throw new GoneException(CODE_DELIVERED);
+      return { cancelCode };
+    });
+  }
+
+  /**
+   * Lê a cópia do código e a apaga num `updateMany` condicionado a ela ainda
+   * existir. Entre pedidos simultâneos, só quem apagou a linha (`count === 1`)
+   * recebe o código; os outros, `null`.
+   */
+  private async takeCancelCode(
+    tx: Prisma.TransactionClient,
+    id: string,
+  ): Promise<string | null> {
+    const { cancelCodePending } = await tx.purchase.findUniqueOrThrow({
+      where: { id },
+      select: { cancelCodePending: true },
+    });
+    const { count } = await tx.purchase.updateMany({
+      where: { id, status: 'CONFIRMED', cancelCodePending: { not: null } },
+      data: { cancelCodePending: null },
+    });
+    return count === 1 ? cancelCodePending : null;
   }
 
   private toPix(purchaseId: string, pix: StoredPix): PixDto {

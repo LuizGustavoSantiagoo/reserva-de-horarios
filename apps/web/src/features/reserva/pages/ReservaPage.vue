@@ -4,8 +4,10 @@ import { useRouter } from 'vue-router'
 import { usePurchase } from '@/shared/composables/usePurchase'
 import type { SlotRef } from '@/shared/composables/usePurchase'
 import PixPanel from '@/shared/components/PixPanel.vue'
+import CompraConfirmada from '../components/CompraConfirmada.vue'
+import PagamentoEspera from '../components/PagamentoEspera.vue'
 import { CheckoutError, checkout } from '../services/reserva.service'
-import type { CheckoutField, Pix } from '../services/reserva.service'
+import type { CheckoutField, Pix, PurchaseStatus } from '../services/reserva.service'
 
 const EXPIRED_NOTICE = 'O prazo de 3 minutos acabou e os horários foram liberados.'
 
@@ -23,6 +25,8 @@ const fieldErrors = ref<Partial<Record<CheckoutField, string>>>({})
 const errorMessage = ref<string>()
 // O Pix gerado: com ele na tela, a compra já é `PENDING` e vale a validade dele (15 min, RN03).
 const pix = ref<Pix>()
+// A compra confirmada (CA9): os horários que a API confirmou e o código, se ainda veio.
+const confirmed = ref<{ slots: string[]; cancelCode?: string }>()
 
 const MAX_EMAIL_LENGTH = 254
 // Mesmas regras e mensagens do `CheckoutDto` da API; a API continua sendo quem decide.
@@ -84,6 +88,13 @@ function slotLabel(slot: SlotRef): string {
   return `${court} · ${slotFormat.format(new Date(slot.startsAt))}`
 }
 
+// A compra sai da memória ao confirmar: a tela já tem o que mostrar (o `purchase` acima é uma
+// cópia lida na montagem), e voltar a `/reserva` depois não reabre o Pix de uma compra paga.
+function onConfirmed(result: { slots: PurchaseStatus['slots']; cancelCode?: string }): void {
+  confirmed.value = { slots: result.slots.map(slotLabel), cancelCode: result.cancelCode }
+  handoff.purchase.value = undefined
+}
+
 // O contador parte do `holdExpiresAt` gravado pela API (RN16), não de um 3:00 fixo da tela.
 // shortcut: compara com o relógio do aparelho; um aparelho adiantado volta à grade antes da
 // hora, mas quem recusa o Pix vencido é o servidor (CA8). Corrigir só se aparecer o problema.
@@ -131,6 +142,7 @@ onUnmounted(() => {
       </p>
     </header>
     <section
+      v-if="!confirmed"
       aria-label="Horários pré-reservados"
       class="flex flex-col gap-lg rounded-xl border border-desabilitado bg-superficie p-lg sm:p-xl"
     >
@@ -153,7 +165,7 @@ onUnmounted(() => {
     </section>
     <!-- CA2: os que outra pessoa pegou primeiro saíram da compra e do total. -->
     <section
-      v-if="purchase.excluded.length > 0"
+      v-if="!confirmed && purchase.excluded.length > 0"
       data-test="excluded"
       aria-label="Horários que saíram"
       class="flex flex-col gap-sm rounded-lg border border-desabilitado p-md"
@@ -172,13 +184,22 @@ onUnmounted(() => {
         </li>
       </ul>
     </section>
-    <PixPanel
-      v-if="pix"
-      :pix-qr-code="pix.pixQrCode"
-      :pix-qr-code-base64="pix.pixQrCodeBase64"
-      :total-cents="pix.totalCents"
-      :expires-at="pix.expiresAt"
+    <!-- CA9: a confirmação toma o lugar dos horários pré-reservados, do Pix e da espera. -->
+    <CompraConfirmada
+      v-if="confirmed"
+      :slots="confirmed.slots"
+      :cancel-code="confirmed.cancelCode"
+      @back="router.push({ name: 'grade' })"
     />
+    <template v-else-if="pix">
+      <PixPanel
+        :pix-qr-code="pix.pixQrCode"
+        :pix-qr-code-base64="pix.pixQrCodeBase64"
+        :total-cents="pix.totalCents"
+        :expires-at="pix.expiresAt"
+      />
+      <PagamentoEspera :purchase-id="purchase.id" @confirmed="onConfirmed" />
+    </template>
     <!-- A tela valida antes de enviar (CA19), sem a mensagem do navegador; a API valida de novo. -->
     <form
       v-else

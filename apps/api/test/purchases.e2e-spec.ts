@@ -35,7 +35,11 @@ describe('pré-reserva (e2e)', () => {
   const clock: Clock = { now: () => NOW };
   // Dublê do gateway: cada teste diz o que ele faz e confere com o que foi chamado.
   const createPixCharge = vi.fn<PaymentGateway['createPixCharge']>();
-  const gateway: PaymentGateway = { provider: 'duble', createPixCharge };
+  const gateway: PaymentGateway = {
+    provider: 'duble',
+    createPixCharge,
+    getPayment: vi.fn(),
+  };
   let court1: string;
   let court2: string;
 

@@ -1,7 +1,7 @@
 # 🛠️ Architecture / Software Design Document
 
 **Projeto:** Reserva de Horários em Quadras de Areia
-**Versão:** 1.14.0
+**Versão:** 1.16.0
 **Última atualização:** 2026-11-29
 
 > 🤖 **O `prd.md` responde _o quê_ o produto faz. Este responde _onde as coisas
@@ -137,6 +137,9 @@ repassam o comando a cada app com `npm --prefix`.
    quadra da grade pública, inexistente ou inativa) é validado no **service** e
    responde **404** — inclusive quando nem tem o formato de id —, e não 400 pelo DTO;
    assim a resposta é idêntica em todos os casos.
+   **Exceção do webhook (US03):** `POST /webhooks/mercadopago` lê `data.id`, `type` e os
+   cabeçalhos da assinatura crus, e o corpo como objeto livre, sem DTO: a assinatura é
+   conferida antes de qualquer validação, para que aviso falso responda sempre 401.
 3. **Persistência (ID8).** Prisma 7 com o schema em `apps/api/prisma/schema.prisma`
    e migrations versionadas em `apps/api/prisma/migrations/` (`prisma migrate dev`
    local; `prisma migrate deploy` em CI e produção). A arena única (RN21) e o
@@ -179,11 +182,14 @@ repassam o comando a cada app com `npm --prefix`.
      saída públicos são distintos dos administrativos.
 7. **Limite de tentativas (RN19).** `@nestjs/throttler` aplicado à rota de
    cancelamento por código (5 tentativas a cada 10 minutos por origem), ao login e à
-   conferência de pagamento (para que o botão não vire uma enxurrada de consultas ao
-   provedor).
+   conferência de pagamento (5 a cada minuto por origem, para que o botão não vire uma
+   enxurrada de consultas ao provedor). O `ThrottlerModule` fica no `AppModule`, com um
+   limitador nomeado por rota (`login`, `conferir`) e `@SkipThrottle` nos outros.
 8. **Código de cancelamento (RN07).** Gerado com `crypto.randomBytes` (no mínimo 128
-   bits de aleatoriedade), mostrado uma única vez ao cliente e guardado **só como
-   hash**; a busca compara hashes.
+   bits de aleatoriedade), mostrado uma única vez ao cliente e guardado **como
+   hash**; a busca compara hashes. Como a confirmação acontece no servidor, sem a
+   pessoa na tela, uma **cópia temporária** fica gravada até a tela pedi-la por uma
+   rota `POST` própria, que a entrega e a apaga na mesma operação (US03).
 9. **Expiração por caminho único (RN03, RN16, RN17).** Um único
    `ExpirationService.expireDue()` — idempotente — marca como `EXPIRED` as
    pré-reservas com os 3 minutos vencidos e as compras pendentes com a cobrança
@@ -195,7 +201,7 @@ repassam o comando a cada app com `npm --prefix`.
    horário ficar ocupado até cerca de um minuto além do prazo; com a API hibernada
    ninguém lê a grade, e o cron volta a rodar quando ela acorda.
 10. **Integração de pagamento (ID20, ID21, RN20).** Fronteira única:
-    - Interface `PaymentGateway` (criar cobrança Pix; consultar pagamento chega com a US03) no
+    - Interface `PaymentGateway` (criar cobrança Pix e consultar pagamento) no
       módulo `payments/`. Duas implementações: `MercadoPagoGateway` e
       `FakePaymentGateway` (provedor local). A escolha é feita por configuração:
       **sem `PAGAMENTO_ACCESS_TOKEN` definida, entra o fake** — é o que roda em
@@ -209,7 +215,7 @@ repassam o comando a cada app com `npm --prefix`.
       leva o `id` da `Purchase`.
     - O **pedido é criado no servidor**: o valor é a soma dos preços gravados nas
       reservas (RN10), nunca um valor vindo do cliente.
-    - **Webhook (US03)** em rota pública dedicada (`@Public()`), com a verificação
+    - **Webhook** em rota pública dedicada (`POST /webhooks/mercadopago`, `@Public()`, controller em `purchases/` para não criar ciclo entre módulos), com a verificação
       **antes de qualquer mudança de estado**: a assinatura do cabeçalho
       `x-signature` (`ts` e `v1`) é conferida pelo `WebhookSignatureValidator` do
       SDK — HMAC-SHA256 do manifesto `id:[data.id];request-id:[x-request-id];ts:[ts];`
@@ -222,8 +228,11 @@ repassam o comando a cada app com `npm --prefix`.
       que recebe só a compra e faz a API consultar o provedor
       (`PaymentGateway`, consultar cobrança) com a própria chave, do lado do
       servidor. Nada que o cliente envie afirma pagamento (RN02). Webhook e
-      conferência confirmam pelo **mesmo** método idempotente de confirmação do
-      módulo `payments/` — dois gatilhos, um caminho só.
+      conferência confirmam pelo **mesmo** método idempotente de confirmação
+      (`PurchasesService.confirmPaid`, que só grava se a compra ainda está `PENDING`)
+      — dois gatilhos, um caminho só. O `PaymentsService` continua dono de `Payment` e
+      `PaymentEvent`; o `FakePaymentGateway` lê `Payment.simulatedPaidAt` (marca gravada
+      só pelo comando `npm run pix:pagar`) para responder aprovado.
     - **Idempotência:** todo aviso é gravado em `PaymentEvent` com
       `providerEventId` único; aviso repetido é reconhecido e não muda nada duas
       vezes. `Payment.providerChargeId` também é único.
@@ -239,9 +248,12 @@ repassam o comando a cada app com `npm --prefix`.
     `JWT_EXPIRES_IN` é a validade do token em segundos (inteiro positivo), com padrão
     `28800` (8 h) quando ausente. `EXPIRACAO_CRON_ATIVO` (`true` ou `false`, padrão
     `true` quando ausente) liga o cron do item 9; só o `vitest.config.e2e.ts` a põe em
-    `false`. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
+    `false`. `PAGAMENTO_WEBHOOK_SECRET` é opcional sem `PAGAMENTO_ACCESS_TOKEN` e
+    **obrigatória** com ele: sem ela a API não sobe. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
     `prisma.config.ts` (export nomeado `adminSeedEnv`), e não entram no `ConfigModule`:
-    a API não precisa delas para subir. O repositório tem só o `.env.example`, com nomes e
+    a API não precisa delas para subir. O comando `apps/api/scripts/simular-pagamento.ts`
+    (`npm run pix:pagar`, só para o provedor local) é a outra exceção: lê o `.env` com
+    `process.loadEnvFile`, como o `prisma.config.ts`, e nunca imprime o segredo. O repositório tem só o `.env.example`, com nomes e
     valores fictícios; `.env` está no `.gitignore`. Em produção, os valores vivem nos
     *secrets* da plataforma de hospedagem; no CI, nos *secrets* do GitHub Actions —
     exceto o `JWT_SECRET`, gerado a cada execução num passo do workflow
@@ -323,7 +335,7 @@ tudo daquele domínio junto. É essa pasta que o Mapa de Domínios (§6) aponta.
     │   │   ├── blocks/            # bloqueios de horário
     │   │   ├── slots/             # grade pública (horários calculados)
     │   │   ├── purchases/         # compra, reservas, pré-reserva, cancelamento e expiração
-    │   │   └── payments/          # PaymentGateway, adapters (Mercado Pago e fake) e webhook
+    │   │   └── payments/          # PaymentGateway, adapters (Mercado Pago e fake), assinatura do webhook, Payment e PaymentEvent
     │   └── test/                  # *.e2e-spec.ts
     └── web/               # Vue 3 + Vite + Tailwind 4
         ├── src/
@@ -333,7 +345,7 @@ tudo daquele domínio junto. É essa pasta que o Mapa de Domínios (§6) aponta.
         │   ├── features/          # um domínio por pasta
         │   │   ├── grade/         # grade pública
         │   │   ├── reserva/       # revisão, dados e pré-reserva
-        │   │   ├── pagamento/     # Pix, espera e confirmação
+        │   │   ├── pagamento/     # reservado (a espera e a confirmação da US03 ficaram em reserva/)
         │   │   ├── cancelamento/  # cancelar com código
         │   │   └── admin/         # login, agenda do dia, arena e quadras, agenda semanal; session-expired.ts na raiz
         │   ├── shared/            # componentes base (botão, campo, aviso), composables comuns e peças usadas por mais de um domínio (usePurchase, PixPanel)
@@ -406,12 +418,12 @@ pastas. Não é página, componente nem service: é o callback de sessão expira
 | Agenda | `ScheduleRule` | `id`, `courtId`, `weekday` (0–6), `startHour`, `endHour`, `priceCents` |
 | Horário | `Slot` — **valor calculado, sem tabela** | `courtId`, `startsAt`, `endsAt` (sempre 1 h, hora cheia — RN23), `priceCents`, `status` derivado |
 | Bloqueio | `Block` | `id`, `courtId`, `startsAt`, `reason`, `createdById` |
-| Compra (o **pedido** do ID20) | `Purchase` | `id`, `customerEmail`, `customerPhone`, `status`, `totalCents`, `cancelCodeHash`, `holdExpiresAt`, `createdAt` |
+| Compra (o **pedido** do ID20) | `Purchase` | `id`, `customerEmail`, `customerPhone`, `status`, `totalCents`, `cancelCodeHash`, `cancelCodePending` (cópia temporária do código), `holdExpiresAt`, `createdAt` |
 | Pré-reserva / Reserva pendente / Reserva | `Reservation`, com `status` `HELD` / `PENDING` / `CONFIRMED` / `EXPIRED` / `CANCELLED` | `id`, `purchaseId`, `courtId`, `startsAt`, `priceCents`, `status`, `cancelledById`, `cancelReason`, `cancelledAt` |
-| Pagamento | `Payment` | `id` (é a chave de idempotência da cobrança), `purchaseId`, `provider`, `providerChargeId` (único), `amountCents`, `status` (`CREATED` → `PENDING` nesta entrega; aprovação e recusa chegam com a US03), `pixQrCode`, `pixQrCodeBase64`, `expiresAt` (a validade **do sistema**, 15 min — RN03), `paidAt`, `isLate` |
+| Pagamento | `Payment` | `id` (é a chave de idempotência da cobrança), `purchaseId`, `provider`, `providerChargeId` (único), `amountCents`, `status` (`CREATED` → `PENDING` → `APPROVED`; recusa não vira status), `simulatedPaidAt` (marca do provedor local), `pixQrCode`, `pixQrCodeBase64`, `expiresAt` (a validade **do sistema**, 15 min — RN03), `paidAt`, `isLate` |
 | Pagamento fora do prazo | `Payment.isLate` + reservas que não voltaram a `CONFIRMED` | marcado quando o aviso chega com a compra já expirada (RN18) |
 | Aviso de pagamento | `PaymentEvent` | `id`, `paymentId`, `providerEventId` (único), `type`, `payload`, `receivedAt` |
-| Código de cancelamento | `Purchase.cancelCodeHash` | só o hash; o código em claro aparece uma vez na tela e nunca é gravado |
+| Código de cancelamento | `Purchase.cancelCodeHash` (+ cópia temporária) | hash SHA-256 (único) do código sem hífens e em maiúsculas; a cópia em claro só existe até a primeira entrega à tela (item 8) |
 | Cliente | **sem entidade** — `Purchase.customerEmail` e `Purchase.customerPhone` | não há conta de cliente (RN05) |
 | Administrador / Operador (usuário do painel) | `AdminUser` | `id`, `email` (único, guardado sem espaços nas pontas e em minúsculas), `passwordHash`, `role` (`ADMIN` \| `OPERATOR`) |
 
@@ -552,7 +564,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | Grade pública | `apps/api/src/slots/` (lê courts, schedules, blocks e purchases pelos services exportados) + `apps/web/src/features/grade/` | sem guard (rota pública) | `PrismaService` nos services | US01 |
 | Autenticação e usuários do painel | `apps/api/src/auth/`, `apps/api/src/users/` e `apps/api/src/common/auth/` + `apps/web/src/features/admin/` | `AuthGuard` + `RolesGuard` globais; `@Public()` no login; `@Roles('ADMIN')` em `POST /users` e `GET /users` | `AdminUser` via `PrismaService` no `UsersService` | US06 |
 | Arena e quadras | `apps/api/src/arena/` (`GET /arena`, arena com as quadras pelo `include` da relação 1:N; `ArenaService` exportado) e `apps/api/src/courts/` (`POST /courts` e `PATCH /courts/:id`, que chegam à arena pelo `ArenaService`) + `apps/web/src/features/admin/` (`QuadrasPage`) | `AuthGuard` global; `GET /courts` com `@Public()`; `@Roles('ADMIN')` em `POST /courts` e `PATCH /courts/:id` | `Arena` e `Court` via `PrismaService` no `ArenaService` e no `CourtsService` | US07 |
-| Reserva e pagamento | `apps/api/src/purchases/` (`POST /purchases` e `POST /purchases/:id/checkout`; lê courts, schedules e blocks pelos services exportados; `ExpirationService` com cron) e `apps/api/src/payments/` (`PaymentGateway` com `MercadoPagoGateway` e `FakePaymentGateway`; `PaymentsService` exportado é o único que lê e grava `Payment`) + `apps/web/src/features/grade/` (seleção e **Reservar**), `apps/web/src/features/reserva/` (`ReservaPage`) e `apps/web/src/shared/` (`usePurchase`, `PixPanel`) | sem guard (rotas públicas, `@Public()`) | `Purchase` e `Reservation` no `PurchasesService`; `Payment` no `PaymentsService` | US02 |
+| Reserva e pagamento | `apps/api/src/purchases/` (`POST /purchases`, `POST /purchases/:id/checkout`, `GET /purchases/:id`, `POST /purchases/:id/confirm` (limite `conferir`), `POST /purchases/:id/cancel-code` e o `WebhooksController` (`POST /webhooks/mercadopago`); lê courts, schedules e blocks pelos services exportados; `ExpirationService` com cron) e `apps/api/src/payments/` (`PaymentGateway` com `MercadoPagoGateway` e `FakePaymentGateway`; `PaymentsService` exportado é o único que lê e grava `Payment` na API; exceções do provedor local: o `FakePaymentGateway` lê `Payment.simulatedPaidAt` e o comando `pix:pagar` a grava) + `apps/web/src/features/grade/` (seleção e **Reservar**), `apps/web/src/features/reserva/` (`ReservaPage`, `PagamentoEspera`, `CompraConfirmada`) e `apps/web/src/shared/` (`usePurchase`, `PixPanel`) | sem guard (rotas públicas, `@Public()`) | `Purchase` e `Reservation` no `PurchasesService`; `Payment` e `PaymentEvent` no `PaymentsService` | US02, US03 |
 
 ---
 
@@ -577,6 +589,8 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | 2026-11-22 | 1.12.0 | Fechamento da US07 (#8): domínio `arena/` e as escritas de quadra em `courts/` (param `:id` validado por DTO) na linha nova do Mapa de Domínios (§6) |
 | 2026-11-27 | 1.13.0 | Spec da US02 (#3): provedor trocado de AbacatePay para **Mercado Pago** (Checkout Transparente, só Pix, credenciais de teste) por exigência da Atividade 14; cobrança com chave de idempotência = `Payment.id`; Pix com 30 min no gateway e 15 min no sistema; webhook pela assinatura `x-signature` do Mercado Pago; variáveis `PAGAMENTO_*`; `Purchase.customerName` vira `customerEmail` (RN05) e `Payment` guarda o QR do Pix |
 | 2026-11-29 | 1.14.0 | Fechamento da US02 (#3): exclusividade por `createMany` com `skipDuplicates` e releitura no lugar do `P2002` (§2.1, item 4); exceção do `@Res({ passthrough: true })` para escolher entre 201 e 200 (item 5); `EXPIRACAO_CRON_ATIVO` (item 11); `shared/` com `usePurchase` e `PixPanel` e `composables/` dentro de um domínio (§3); linha de reserva e pagamento no Mapa de Domínios (§6) |
+| 2026-11-29 | 1.15.0 | Spec da US03 (#4): cópia temporária do código de cancelamento até a primeira entrega à tela (§2.1, item 8, e glossário §5.1); `PAGAMENTO_WEBHOOK_SECRET` obrigatória quando há `PAGAMENTO_ACCESS_TOKEN` (item 11) |
+| 2026-11-29 | 1.16.0 | Fechamento da US03 (#4): webhook em `purchases/` e método único `confirmPaid` (§2.1, item 10); exceção do webhook sem DTO (item 2); comando `pix:pagar` como exceção de leitura do `.env` (item 11); limite `conferir` no `ThrottlerModule` do `AppModule` (item 7); `Payment.simulatedPaidAt`, `APPROVED` e `Purchase.cancelCodePending` no glossário (§5.1); espera e confirmação em `features/reserva/` (§3); rotas novas no Mapa de Domínios (§6) |
 
 ---
 

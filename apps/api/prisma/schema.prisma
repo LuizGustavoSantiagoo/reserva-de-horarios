@@ -22,10 +22,11 @@ enum ReservationStatus {
   CANCELLED
 }
 
-// Aprovação e recusa chegam com a US03 (#4).
+// Recusa não vira status: aviso que não aprova não muda o pagamento (US03, CA3).
 enum PaymentStatus {
   CREATED
   PENDING
+  APPROVED
 }
 
 model Arena {
@@ -67,16 +68,18 @@ model Block {
 }
 
 model Purchase {
-  id             String            @id @default(uuid()) @db.Uuid
-  customerEmail  String?
-  customerPhone  String?
-  status         ReservationStatus
-  totalCents     Int
-  cancelCodeHash String?
-  holdExpiresAt  DateTime          @db.Timestamptz
-  createdAt      DateTime          @default(now()) @db.Timestamptz
-  reservations   Reservation[]
-  payment        Payment?
+  id                String            @id @default(uuid()) @db.Uuid
+  customerEmail     String?
+  customerPhone     String?
+  status            ReservationStatus
+  totalCents        Int
+  cancelCodeHash    String?           @unique
+  // Cópia em claro do código, apagada na primeira entrega à tela (US03, CA7).
+  cancelCodePending String?
+  holdExpiresAt     DateTime          @db.Timestamptz
+  createdAt         DateTime          @default(now()) @db.Timestamptz
+  reservations      Reservation[]
+  payment           Payment?
 }
 
 model Reservation {
@@ -96,20 +99,34 @@ model Reservation {
 
 model Payment {
   // O id é a chave de idempotência da cobrança no gateway.
-  id               String        @id @default(uuid()) @db.Uuid
-  purchaseId       String        @unique @db.Uuid
+  id               String         @id @default(uuid()) @db.Uuid
+  purchaseId       String         @unique @db.Uuid
   provider         String
-  providerChargeId String?       @unique
+  providerChargeId String?        @unique
   amountCents      Int
   status           PaymentStatus
   pixQrCode        String?
   pixQrCodeBase64  String?
   // Validade do sistema (15 min, RN03), não a do gateway.
-  expiresAt        DateTime?     @db.Timestamptz
-  paidAt           DateTime?     @db.Timestamptz
-  isLate           Boolean       @default(false)
-  createdAt        DateTime      @default(now()) @db.Timestamptz
-  purchase         Purchase      @relation(fields: [purchaseId], references: [id])
+  expiresAt        DateTime?      @db.Timestamptz
+  paidAt           DateTime?      @db.Timestamptz
+  isLate           Boolean        @default(false)
+  // Marca de "pago" do provedor local (RN20), gravada só pelo comando de simular pagamento.
+  simulatedPaidAt  DateTime?      @db.Timestamptz
+  createdAt        DateTime       @default(now()) @db.Timestamptz
+  purchase         Purchase       @relation(fields: [purchaseId], references: [id])
+  events           PaymentEvent[]
+}
+
+model PaymentEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  paymentId       String   @db.Uuid
+  // O `id` do corpo do aviso: aviso repetido é reconhecido por ele.
+  providerEventId String   @unique
+  type            String
+  payload         Json
+  receivedAt      DateTime @default(now()) @db.Timestamptz
+  payment         Payment  @relation(fields: [paymentId], references: [id])
 }
 
 model AdminUser {

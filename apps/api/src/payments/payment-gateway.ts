@@ -17,9 +17,20 @@ export interface PixCharge {
   pixQrCodeBase64: string;
 }
 
-// A consulta de pagamento chega com a US03 (#4).
+/** O pagamento como o provedor o vê: é a verdade sobre o Pix ter caído (RN02). */
+export interface ProviderPayment {
+  /** O `Payment.providerChargeId`. */
+  id: string;
+  status: 'approved' | 'pending' | 'rejected' | 'cancelled' | (string & {});
+  /** `Purchase.id`. */
+  externalReference: string | null;
+  amountCents: number;
+}
+
 export interface PaymentGateway {
   /** Gravado em `Payment.provider`. */
   readonly provider: string;
   createPixCharge(input: PixChargeInput): Promise<PixCharge>;
+  /** `null` quando o provedor diz que o pagamento não existe. */
+  getPayment(providerChargeId: string): Promise<ProviderPayment | null>;
 }

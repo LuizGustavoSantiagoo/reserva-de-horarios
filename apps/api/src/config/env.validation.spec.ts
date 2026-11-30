@@ -124,8 +124,54 @@ describe('validateEnv', () => {
         CORS_ORIGIN,
         JWT_SECRET,
         PAGAMENTO_ACCESS_TOKEN: 'TEST-token',
+        PAGAMENTO_WEBHOOK_SECRET: 'segredo-do-webhook',
       }).PAGAMENTO_ACCESS_TOKEN,
     ).toBe('TEST-token');
+  });
+
+  it.each([undefined, '', '  '])(
+    'rejeita PAGAMENTO_ACCESS_TOKEN sem PAGAMENTO_WEBHOOK_SECRET (%j) (CA16)',
+    (PAGAMENTO_WEBHOOK_SECRET) => {
+      expect(() =>
+        validateEnv({
+          DATABASE_URL,
+          CORS_ORIGIN,
+          JWT_SECRET,
+          PAGAMENTO_ACCESS_TOKEN: 'TEST-token',
+          PAGAMENTO_WEBHOOK_SECRET,
+        }),
+      ).toThrow(/PAGAMENTO_WEBHOOK_SECRET/);
+    },
+  );
+
+  it('aceita PAGAMENTO_ACCESS_TOKEN com PAGAMENTO_WEBHOOK_SECRET', () => {
+    expect(
+      validateEnv({
+        DATABASE_URL,
+        CORS_ORIGIN,
+        JWT_SECRET,
+        PAGAMENTO_ACCESS_TOKEN: 'TEST-token',
+        PAGAMENTO_WEBHOOK_SECRET: 'segredo-do-webhook',
+      }).PAGAMENTO_WEBHOOK_SECRET,
+    ).toBe('segredo-do-webhook');
+  });
+
+  it('aceita a falta dos dois, e aí não há segredo do webhook', () => {
+    expect(
+      validateEnv({ DATABASE_URL, CORS_ORIGIN, JWT_SECRET })
+        .PAGAMENTO_WEBHOOK_SECRET,
+    ).toBeUndefined();
+  });
+
+  it('lê PAGAMENTO_WEBHOOK_SECRET sem PAGAMENTO_ACCESS_TOKEN (provedor local)', () => {
+    expect(
+      validateEnv({
+        DATABASE_URL,
+        CORS_ORIGIN,
+        JWT_SECRET,
+        PAGAMENTO_WEBHOOK_SECRET: 'segredo-do-webhook',
+      }).PAGAMENTO_WEBHOOK_SECRET,
+    ).toBe('segredo-do-webhook');
   });
 
   it('aceita a configuração com as variáveis obrigatórias definidas', () => {

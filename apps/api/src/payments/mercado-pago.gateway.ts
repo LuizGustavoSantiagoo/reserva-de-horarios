@@ -5,17 +5,19 @@ import type {
   PaymentGateway,
   PixCharge,
   PixChargeInput,
+  ProviderPayment,
 } from './payment-gateway.js';
 
 const PIX_FAILED = 'Não foi possível gerar o Pix agora. Tente de novo.';
+const LOOKUP_FAILED =
+  'Não foi possível conferir o pagamento agora. Tente de novo.';
 // Validade da cobrança no gateway, não os 15 min do sistema (RN03).
 const GATEWAY_PIX_VALIDITY_MS = 30 * 60_000;
 
-/** Só os campos de diagnóstico: o erro do SDK pode trazer a requisição, com o token. */
+/** Só os campos de diagnóstico do MercadoPagoError (Error com status e causes); nada da requisição. */
 function describeFailure(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  const { message, status, cause } = (error ?? {}) as Record<string, unknown>;
-  return JSON.stringify({ message, status, cause });
+  const { message, status, causes } = (error ?? {}) as Record<string, unknown>;
+  return JSON.stringify({ message, status, causes });
 }
 
 /** Adapter do Mercado Pago (Checkout Transparente, só Pix). O SDK não sai deste arquivo. */
@@ -24,7 +26,7 @@ export class MercadoPagoGateway implements PaymentGateway {
   private readonly logger = new Logger(MercadoPagoGateway.name);
 
   constructor(
-    private readonly payments: Pick<Payment, 'create'>,
+    private readonly payments: Pick<Payment, 'create' | 'get'>,
     private readonly clock: Clock,
   ) {}
 
@@ -63,6 +65,28 @@ export class MercadoPagoGateway implements PaymentGateway {
       providerChargeId: String(response.id),
       pixQrCode: pix.qr_code,
       pixQrCodeBase64: pix.qr_code_base64,
+    };
+  }
+
+  async getPayment(providerChargeId: string): Promise<ProviderPayment | null> {
+    let response: Awaited<ReturnType<Payment['get']>>;
+    try {
+      response = await this.payments.get({ id: providerChargeId });
+    } catch (error) {
+      // O SDK lança MPNotFoundError (status 404) para pagamento inexistente.
+      if ((error as { status?: unknown } | null)?.status === 404) return null;
+      this.logger.error(
+        `Falha ao consultar o pagamento: ${describeFailure(error)}`,
+      );
+      throw new BadGatewayException(LOOKUP_FAILED);
+    }
+
+    return {
+      id: String(response.id),
+      status: response.status ?? '',
+      externalReference: response.external_reference ?? null,
+      // Reais em double: arredonda para não perder 1 centavo (19.99 * 100 = 1998.999…).
+      amountCents: Math.round((response.transaction_amount ?? NaN) * 100),
     };
   }
 }
