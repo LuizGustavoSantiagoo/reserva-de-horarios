@@ -25,3 +25,4 @@ playwright/.cache/
 # Logs e cache
 *.log
 .eslintcache
+.neon
