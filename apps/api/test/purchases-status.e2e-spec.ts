@@ -132,7 +132,7 @@ describe('GET /purchases/:id, POST /purchases/:id/cancel-code e POST /purchases/
   /** O aviso de pagamento assinado, como o Mercado Pago manda. */
   function notify() {
     return request(app.getHttpServer())
-      .post(`/webhooks/mercadopago?data.id=${CHARGE_ID}&type=payment`)
+      .post(`/webhooks/mercadopago?data.id=${CHARGE_ID}&type=order`)
       .set(
         'x-signature',
         signWebhook({
@@ -143,7 +143,7 @@ describe('GET /purchases/:id, POST /purchases/:id/cancel-code e POST /purchases/
         }),
       )
       .set('x-request-id', REQUEST_ID)
-      .send({ id: 98765, type: 'payment', data: { id: CHARGE_ID } });
+      .send({ id: 98765, type: 'order', data: { id: CHARGE_ID } });
   }
 
   /** Confirma a compra pelo caminho real: aviso assinado e o provedor dizendo aprovado. */

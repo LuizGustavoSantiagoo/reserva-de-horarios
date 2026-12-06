@@ -1,6 +1,5 @@
 import { BadGatewayException, Logger } from '@nestjs/common';
-import type { Payment } from 'mercadopago';
-import type { Clock } from '../common/clock.js';
+import type { Order } from 'mercadopago';
 import type {
   PaymentGateway,
   PixCharge,
@@ -11,8 +10,15 @@ import type {
 const PIX_FAILED = 'Não foi possível gerar o Pix agora. Tente de novo.';
 const LOOKUP_FAILED =
   'Não foi possível conferir o pagamento agora. Tente de novo.';
-// Validade da cobrança no gateway, não os 15 min do sistema (RN03).
-const GATEWAY_PIX_VALIDITY_MS = 30 * 60_000;
+// Validade da cobrança no gateway (duração ISO 8601), não os 15 min do sistema (RN03).
+const GATEWAY_PIX_VALIDITY = 'PT30M';
+// Nome que faz o sandbox do Mercado Pago aprovar o Pix sozinho e mandar o aviso.
+const SANDBOX_APPROVE_NAME = 'APRO';
+
+/** Centavos inteiros em reais como texto, o formato da Orders API (1999 → "19.99"). */
+function toReais(amountCents: number): string {
+  return (amountCents / 100).toFixed(2);
+}
 
 /** Só os campos de diagnóstico do MercadoPagoError (Error com status e causes); nada da requisição. */
 function describeFailure(error: unknown): string {
@@ -20,30 +26,43 @@ function describeFailure(error: unknown): string {
   return JSON.stringify({ message, status, causes });
 }
 
-/** Adapter do Mercado Pago (Checkout Transparente, só Pix). O SDK não sai deste arquivo. */
+/**
+ * Adapter do Mercado Pago (Checkout Transparente pela Orders API, só Pix). O SDK não
+ * sai deste arquivo. A credencial de teste `APP_USR-` só é aceita pela Orders API
+ * (Issue #35): a cobrança é uma order, e o `providerChargeId` é o id `ORD…`.
+ */
 export class MercadoPagoGateway implements PaymentGateway {
   readonly provider = 'mercadopago';
   private readonly logger = new Logger(MercadoPagoGateway.name);
 
   constructor(
-    private readonly payments: Pick<Payment, 'create' | 'get'>,
-    private readonly clock: Clock,
+    private readonly orders: Pick<Order, 'create' | 'get'>,
+    /** `PAGAMENTO_APROVAR_TESTE`: só no sandbox, o pagador `APRO` é aprovado sozinho. */
+    private readonly approveInSandbox: boolean,
   ) {}
 
   async createPixCharge(input: PixChargeInput): Promise<PixCharge> {
-    const expiresAt = new Date(
-      this.clock.now().getTime() + GATEWAY_PIX_VALIDITY_MS,
-    );
-    let response: Awaited<ReturnType<Payment['create']>>;
+    const amount = toReais(input.amountCents);
+    let response: Awaited<ReturnType<Order['create']>>;
     try {
-      response = await this.payments.create({
+      response = await this.orders.create({
         body: {
-          // Inteiro / 100 já dá o double mais próximo do decimal (1999 → 19.99).
-          transaction_amount: input.amountCents / 100,
-          payment_method_id: 'pix',
-          payer: { email: input.payerEmail },
+          type: 'online',
+          processing_mode: 'automatic',
+          total_amount: amount,
           external_reference: input.externalReference,
-          date_of_expiration: expiresAt.toISOString(),
+          payer: this.approveInSandbox
+            ? { email: input.payerEmail, first_name: SANDBOX_APPROVE_NAME }
+            : { email: input.payerEmail },
+          transactions: {
+            payments: [
+              {
+                amount,
+                expiration_time: GATEWAY_PIX_VALIDITY,
+                payment_method: { id: 'pix', type: 'bank_transfer' },
+              },
+            ],
+          },
         },
         requestOptions: { idempotencyKey: input.idempotencyKey },
       });
@@ -53,8 +72,8 @@ export class MercadoPagoGateway implements PaymentGateway {
       throw new BadGatewayException(PIX_FAILED);
     }
 
-    const pix = response.point_of_interaction?.transaction_data;
-    if (response.id === undefined || !pix?.qr_code || !pix.qr_code_base64) {
+    const pix = response.transactions?.payments?.[0]?.payment_method;
+    if (!response.id || !pix?.qr_code || !pix.qr_code_base64) {
       this.logger.error(
         `Resposta sem Pix: status=${response.status}, status_detail=${response.status_detail}`,
       );
@@ -62,18 +81,18 @@ export class MercadoPagoGateway implements PaymentGateway {
     }
 
     return {
-      providerChargeId: String(response.id),
+      providerChargeId: response.id,
       pixQrCode: pix.qr_code,
       pixQrCodeBase64: pix.qr_code_base64,
     };
   }
 
   async getPayment(providerChargeId: string): Promise<ProviderPayment | null> {
-    let response: Awaited<ReturnType<Payment['get']>>;
+    let response: Awaited<ReturnType<Order['get']>>;
     try {
-      response = await this.payments.get({ id: providerChargeId });
+      response = await this.orders.get({ id: providerChargeId });
     } catch (error) {
-      // O SDK lança MPNotFoundError (status 404) para pagamento inexistente.
+      // O SDK lança erro com status 404 para order inexistente.
       if ((error as { status?: unknown } | null)?.status === 404) return null;
       this.logger.error(
         `Falha ao consultar o pagamento: ${describeFailure(error)}`,
@@ -81,12 +100,16 @@ export class MercadoPagoGateway implements PaymentGateway {
       throw new BadGatewayException(LOOKUP_FAILED);
     }
 
+    // Pix caído na Orders API é a order processed/accredited: o `approved` da fronteira.
+    const paid =
+      response.status === 'processed' &&
+      response.status_detail === 'accredited';
     return {
       id: String(response.id),
-      status: response.status ?? '',
+      status: paid ? 'approved' : (response.status ?? ''),
       externalReference: response.external_reference ?? null,
-      // Reais em double: arredonda para não perder 1 centavo (19.99 * 100 = 1998.999…).
-      amountCents: Math.round((response.transaction_amount ?? NaN) * 100),
+      // Reais em texto: arredonda para não perder 1 centavo (19.99 * 100 = 1998.999…).
+      amountCents: Math.round(Number(response.total_amount ?? NaN) * 100),
     };
   }
 }

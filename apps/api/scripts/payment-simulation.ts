@@ -63,7 +63,7 @@ export function buildSignedNotice({
 }) {
   const ts = Math.floor(now.getTime() / 1000);
   return {
-    url: `http://localhost:${port}/webhooks/mercadopago?data.id=${encodeURIComponent(chargeId)}&type=payment`,
+    url: `http://localhost:${port}/webhooks/mercadopago?data.id=${encodeURIComponent(chargeId)}&type=order`,
     headers: {
       'content-type': 'application/json',
       'x-request-id': eventId,
@@ -76,8 +76,8 @@ export function buildSignedNotice({
     },
     body: JSON.stringify({
       id: eventId,
-      type: 'payment',
-      action: 'payment.updated',
+      type: 'order',
+      action: 'order.processed',
       live_mode: false,
       data: { id: chargeId },
     }),

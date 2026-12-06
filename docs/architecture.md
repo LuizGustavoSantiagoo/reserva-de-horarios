@@ -1,8 +1,8 @@
 # 🛠️ Architecture / Software Design Document
 
 **Projeto:** Reserva de Horários em Quadras de Areia
-**Versão:** 1.16.0
-**Última atualização:** 2026-11-29
+**Versão:** 1.17.0
+**Última atualização:** 2026-12-06
 
 > 🤖 **O `prd.md` responde _o quê_ o produto faz. Este responde _onde as coisas
 > moram e como se chamam_.** Detalhe de tela — rota, componente, contrato —
@@ -64,8 +64,10 @@ repassam o comando a cada app com `npm --prefix`.
   compatível com a major 12: `@nestjs/config`, `@nestjs/jwt`, `@nestjs/swagger`,
   `@nestjs/schedule`, `@nestjs/throttler`; validação com `class-validator` +
   `class-transformer`; hash de senha com `argon2`.
-- **Pagamento:** **Mercado Pago** (Checkout Transparente, API de **Pagamentos**
-  `POST /v1/payments`, só **Pix**), com **credenciais de teste** (`TEST-…`): a
+- **Pagamento:** **Mercado Pago** (Checkout Transparente pela **Orders API**,
+  `POST /v1/orders` e `GET /v1/orders/{id}`, só **Pix**), com **credenciais de teste**
+  (`APP_USR-…` de vendedor de teste; o prefixo `TEST-` foi descontinuado e a API de
+  Pagamentos `POST /v1/payments` recusa essa credencial — Issue #35): a
   cobrança Pix existe de verdade, sem dinheiro real (RN20). SDK oficial `mercadopago`
   (Node), usado só dentro do adapter. Trocou a AbacatePay na Atividade 14, que exige
   Mercado Pago; como o provedor mora atrás da fronteira única `PaymentGateway`
@@ -223,7 +225,9 @@ repassam o comando a cada app com `npm --prefix`.
       em tempo constante e tolerância de `ts`. Falhou, responde 401 e nada muda. A
       notificação não traz status: passada a assinatura, a API **consulta o
       pagamento** no gateway e usa a resposta dele (`status`, valor,
-      `external_reference`) como verdade.
+      `external_reference`) como verdade. O aviso que conta é o do tópico **`order`**
+      (`data.id` é o id `ORD…` da cobrança); a order `processed`/`accredited` é o
+      pagamento aprovado. Outros tópicos respondem 200 sem mudar nada.
     - **Conferência sob demanda (botão Conferir pagamento, US03).** Rota pública
       que recebe só a compra e faz a API consultar o provedor
       (`PaymentGateway`, consultar cobrança) com a própria chave, do lado do
@@ -244,12 +248,16 @@ repassam o comando a cada app com `npm --prefix`.
     `process.env` fora do módulo de configuração e do `prisma.config.ts`. Variáveis,
     só pelo **nome**: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `JWT_SECRET`,
     `JWT_EXPIRES_IN`, `PAGAMENTO_ACCESS_TOKEN`, `PAGAMENTO_WEBHOOK_SECRET`,
-    `CORS_ORIGIN`, `PORT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `EXPIRACAO_CRON_ATIVO`.
+    `PAGAMENTO_APROVAR_TESTE`, `CORS_ORIGIN`, `PORT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`,
+    `EXPIRACAO_CRON_ATIVO`.
     `JWT_EXPIRES_IN` é a validade do token em segundos (inteiro positivo), com padrão
     `28800` (8 h) quando ausente. `EXPIRACAO_CRON_ATIVO` (`true` ou `false`, padrão
     `true` quando ausente) liga o cron do item 9; só o `vitest.config.e2e.ts` a põe em
     `false`. `PAGAMENTO_WEBHOOK_SECRET` é opcional sem `PAGAMENTO_ACCESS_TOKEN` e
-    **obrigatória** com ele: sem ela a API não sobe. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
+    **obrigatória** com ele: sem ela a API não sobe. `PAGAMENTO_APROVAR_TESTE`
+    (`true` ou `false`, padrão `false`) só serve ao sandbox: com `true`, a order sai
+    com `payer.first_name = "APRO"` e o Mercado Pago aprova o Pix sozinho e manda o
+    aviso — nunca ligada com credencial de produção. `ADMIN_EMAIL` e `ADMIN_PASSWORD` são lidas só pelo seed, através do
     `prisma.config.ts` (export nomeado `adminSeedEnv`), e não entram no `ConfigModule`:
     a API não precisa delas para subir. O comando `apps/api/scripts/simular-pagamento.ts`
     (`npm run pix:pagar`, só para o provedor local) é a outra exceção: lê o `.env` com
@@ -591,6 +599,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | 2026-11-29 | 1.14.0 | Fechamento da US02 (#3): exclusividade por `createMany` com `skipDuplicates` e releitura no lugar do `P2002` (§2.1, item 4); exceção do `@Res({ passthrough: true })` para escolher entre 201 e 200 (item 5); `EXPIRACAO_CRON_ATIVO` (item 11); `shared/` com `usePurchase` e `PixPanel` e `composables/` dentro de um domínio (§3); linha de reserva e pagamento no Mapa de Domínios (§6) |
 | 2026-11-29 | 1.15.0 | Spec da US03 (#4): cópia temporária do código de cancelamento até a primeira entrega à tela (§2.1, item 8, e glossário §5.1); `PAGAMENTO_WEBHOOK_SECRET` obrigatória quando há `PAGAMENTO_ACCESS_TOKEN` (item 11) |
 | 2026-11-29 | 1.16.0 | Fechamento da US03 (#4): webhook em `purchases/` e método único `confirmPaid` (§2.1, item 10); exceção do webhook sem DTO (item 2); comando `pix:pagar` como exceção de leitura do `.env` (item 11); limite `conferir` no `ThrottlerModule` do `AppModule` (item 7); `Payment.simulatedPaidAt`, `APPROVED` e `Purchase.cancelCodePending` no glossário (§5.1); espera e confirmação em `features/reserva/` (§3); rotas novas no Mapa de Domínios (§6) |
+| 2026-12-06 | 1.17.0 | Bug #35: adapter do Mercado Pago na **Orders API** (`/v1/orders`), porque a credencial de teste `APP_USR-` é recusada pela API de Pagamentos; aviso do tópico `order`; variável `PAGAMENTO_APROVAR_TESTE` (item 11) |
 
 ---
 

@@ -174,6 +174,44 @@ describe('validateEnv', () => {
     ).toBe('segredo-do-webhook');
   });
 
+  it('deixa a aprovação de teste desligada quando PAGAMENTO_APROVAR_TESTE não vem (Issue #35)', () => {
+    expect(
+      validateEnv({ DATABASE_URL, CORS_ORIGIN, JWT_SECRET })
+        .PAGAMENTO_APROVAR_TESTE,
+    ).toBe(false);
+  });
+
+  it.each([
+    ['true', true],
+    ['false', false],
+  ])(
+    'lê PAGAMENTO_APROVAR_TESTE=%j como %j',
+    (PAGAMENTO_APROVAR_TESTE, expected) => {
+      expect(
+        validateEnv({
+          DATABASE_URL,
+          CORS_ORIGIN,
+          JWT_SECRET,
+          PAGAMENTO_APROVAR_TESTE,
+        }).PAGAMENTO_APROVAR_TESTE,
+      ).toBe(expected);
+    },
+  );
+
+  it.each(['1', 'sim', 'True', ''])(
+    'rejeita PAGAMENTO_APROVAR_TESTE que não é true nem false (%j)',
+    (PAGAMENTO_APROVAR_TESTE) => {
+      expect(() =>
+        validateEnv({
+          DATABASE_URL,
+          CORS_ORIGIN,
+          JWT_SECRET,
+          PAGAMENTO_APROVAR_TESTE,
+        }),
+      ).toThrow(/PAGAMENTO_APROVAR_TESTE/);
+    },
+  );
+
   it('aceita a configuração com as variáveis obrigatórias definidas', () => {
     expect(validateEnv({ DATABASE_URL, CORS_ORIGIN, JWT_SECRET })).toEqual({
       DATABASE_URL,
@@ -181,6 +219,7 @@ describe('validateEnv', () => {
       JWT_SECRET,
       JWT_EXPIRES_IN: 28800,
       EXPIRACAO_CRON_ATIVO: true,
+      PAGAMENTO_APROVAR_TESTE: false,
     });
   });
 });
