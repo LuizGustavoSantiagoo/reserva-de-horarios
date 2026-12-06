@@ -1,0 +1,41 @@
+# Blueprint do Render: API e frontend no plano gratuito. O banco é o Neon (docs/architecture.md §5.3).
+# Nenhum valor secreto aqui: `sync: false` faz o Render pedir o valor na criação do Blueprint.
+services:
+  - type: web
+    name: reserva-api
+    runtime: node
+    plan: free
+    region: virginia # o Render não tem região no Brasil; o Neon está em São Paulo
+    rootDir: apps/api
+    # npm 11: o npm 10 do Node 22 quebra nas peer dependencies. Migrations pela conexão direta.
+    buildCommand: npx -y npm@11 ci && npx prisma generate && npx prisma migrate deploy && npm run build
+    startCommand: npm run start:prod
+    healthCheckPath: /docs
+    envVars:
+      - key: DATABASE_URL # Neon, endpoint com -pooler
+        sync: false
+      - key: DATABASE_URL_UNPOOLED # Neon, conexão direta (migrate)
+        sync: false
+      - key: CORS_ORIGIN # endereço do reserva-web, sem / no fim
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PAGAMENTO_ACCESS_TOKEN
+        sync: false
+      - key: PAGAMENTO_WEBHOOK_SECRET
+        sync: false
+
+  - type: web
+    name: reserva-web
+    runtime: static
+    rootDir: apps/web
+    buildCommand: npx -y npm@11 ci && npm run build
+    staticPublishPath: dist
+    # O router usa createWebHistory: toda rota do app é servida pelo index.html.
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL # endereço do reserva-api, sem / no fim
+        sync: false

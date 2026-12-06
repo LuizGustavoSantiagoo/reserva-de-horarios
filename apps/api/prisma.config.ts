@@ -17,7 +17,8 @@ export default defineConfig({
     path: 'prisma/migrations',
     seed: 'node prisma/seed.ts',
   },
+  // Conexão direta: migrate e seed não passam pelo pooler do Neon (docs/architecture.md §5.3).
   datasource: {
-    url: process.env['DATABASE_URL'],
+    url: process.env['DATABASE_URL_UNPOOLED'],
   },
 });
