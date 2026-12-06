@@ -198,7 +198,7 @@ export class PaymentsService {
     return this.gateway.getPayment(providerChargeId);
   }
 
-  /** Se o aviso com este `id` já foi registrado: o repetido não muda nada (CA4). */
+  /** Se o aviso com esta chave (`<data.id>:<action>`) já foi registrado: o repetido não muda nada (CA4). */
   async isEventRecorded(
     db: Prisma.TransactionClient,
     providerEventId: string,
