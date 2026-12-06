@@ -1,7 +1,7 @@
 # 🛠️ Architecture / Software Design Document
 
 **Projeto:** Reserva de Horários em Quadras de Areia
-**Versão:** 1.18.0
+**Versão:** 1.19.0
 **Última atualização:** 2026-12-06
 
 > 🤖 **O `prd.md` responde _o quê_ o produto faz. Este responde _onde as coisas
@@ -245,6 +245,26 @@ repassam o comando a cada app com `npm --prefix`.
       não muda nada duas vezes. `Payment.providerChargeId` também é único.
     - Pagamento confirmado é **imutável** (RN11): nenhum endpoint altera valor nem
       apaga `Payment` ou `PaymentEvent`.
+    - **Máquina de estados da compra (`Purchase.status`)**, como está no código. Cada
+      transição é um `updateMany` condicionado ao estado de origem, então duas
+      chamadas ao mesmo tempo não passam as duas:
+
+      ```mermaid
+      stateDiagram-v2
+          [*] --> HELD: POST /purchases (pré-reserva, preço lido do banco)
+          HELD --> PENDING: checkout (Pix criado no gateway)
+          HELD --> EXPIRED: cron, 3 min vencidos (RN16)
+          PENDING --> CONFIRMED: confirmPaid — aviso autenticado ou Conferir pagamento (RN02)
+          CONFIRMED --> [*]
+          EXPIRED --> [*]
+      ```
+
+      **Transições proibidas:** `HELD → CONFIRMED` (não há pagamento sem cobrança);
+      qualquer saída de `EXPIRED`; voltar de `CONFIRMED` para `PENDING` ou `HELD`; e
+      `PENDING → CONFIRMED` por algo que venha do navegador — só o provedor, pelo aviso
+      autenticado ou pela consulta da própria API, afirma pagamento. Ainda não
+      implementadas: `PENDING → EXPIRED` (Pix vencido, US04, #5) e
+      `CONFIRMED → CANCELLED` (US05, #6).
 11. **Segredos e configuração (ID17).** Toda variável de ambiente é lida pelo
     `ConfigModule` (global), com **validação no boot**: falta de variável
     obrigatória derruba a API na subida, não no meio de uma requisição. Nenhum
@@ -604,6 +624,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | 2026-11-29 | 1.16.0 | Fechamento da US03 (#4): webhook em `purchases/` e método único `confirmPaid` (§2.1, item 10); exceção do webhook sem DTO (item 2); comando `pix:pagar` como exceção de leitura do `.env` (item 11); limite `conferir` no `ThrottlerModule` do `AppModule` (item 7); `Payment.simulatedPaidAt`, `APPROVED` e `Purchase.cancelCodePending` no glossário (§5.1); espera e confirmação em `features/reserva/` (§3); rotas novas no Mapa de Domínios (§6) |
 | 2026-12-06 | 1.17.0 | Bug #35: adapter do Mercado Pago na **Orders API** (`/v1/orders`), porque a credencial de teste `APP_USR-` é recusada pela API de Pagamentos; aviso do tópico `order`; variável `PAGAMENTO_APROVAR_TESTE` (item 11) |
 | 2026-12-06 | 1.18.0 | Bug #38: assinatura do aviso `order` com o `data.id` em minúsculas; `providerEventId` = `data.id` + `action` (o aviso `order` não tem `id` no corpo); motivo do 401 no log |
+| 2026-12-06 | 1.19.0 | Revisão da Entrega 3: máquina de estados da compra, com as transições proibidas (item 10) |
 
 ---
 

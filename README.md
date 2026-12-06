@@ -16,11 +16,19 @@ respondendo mensagem. Para donos de arena de areia e para quem quer jogar.
 
 - **Backend:** NestJS, Prisma e PostgreSQL
 - **Frontend:** Vue e Tailwind CSS
-- **Pagamento:** AbacatePay (Pix, ambiente de testes)
+- **Pagamento:** Mercado Pago (Pix pela Orders API, ambiente de testes)
 
 ## Em produção
 
-⏳ A partir da Entrega 3.
+| O quê | Endereço |
+| --- | --- |
+| Frontend (grade pública) | <https://reserva-web-55dy.onrender.com> |
+| API | <https://reserva-api-m02a.onrender.com> |
+| Swagger | <https://reserva-api-m02a.onrender.com/docs> |
+
+API e frontend no Render (plano gratuito: a primeira visita depois de um tempo parado
+leva até um minuto para acordar); banco no Neon, com pooling. Pagamento no sandbox do
+Mercado Pago: nenhum Pix é cobrado de verdade.
 
 ## Quick Start
 
@@ -43,7 +51,9 @@ Antes de seguir, edite os dois primeiros:
 - **`apps/api/.env`**: use a mesma senha no `DATABASE_URL` e no
   `DATABASE_URL_UNPOOLED`; gere o `JWT_SECRET` com `openssl rand -hex 32`; defina
   `ADMIN_EMAIL` e `ADMIN_PASSWORD` (8 caracteres ou mais) — é o administrador
-  que o seed cria.
+  que o seed cria. As `PAGAMENTO_*` podem ficar vazias: sem
+  `PAGAMENTO_ACCESS_TOKEN`, a API usa o provedor local, e o Pix de uma compra é
+  pago com `npm --prefix apps/api run pix:pagar -- <id da compra>`.
 
 ```bash
 # 3. Banco
