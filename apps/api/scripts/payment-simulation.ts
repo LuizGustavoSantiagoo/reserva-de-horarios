@@ -77,7 +77,7 @@ export function buildSignedNotice({
     body: JSON.stringify({
       id: eventId,
       type: 'order',
-      action: 'payment.updated',
+      action: 'order.processed',
       live_mode: false,
       data: { id: chargeId },
     }),

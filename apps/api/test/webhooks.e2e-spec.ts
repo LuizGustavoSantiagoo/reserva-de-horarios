@@ -147,7 +147,7 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
     });
   }
 
-  /** O aviso autêntico de tipo `payment` da cobrança, como o Mercado Pago manda. */
+  /** O aviso autêntico de tipo `order` da cobrança, como o Mercado Pago manda. */
   function notify(dataId = CHARGE_ID, eventId = 98765) {
     return request(app.getHttpServer())
       .post(`/webhooks/mercadopago?data.id=${dataId}&type=order`)

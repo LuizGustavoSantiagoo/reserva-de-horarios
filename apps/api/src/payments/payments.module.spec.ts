@@ -23,7 +23,7 @@ describe('createPaymentGateway (CA14)', () => {
 
   it('usa o Mercado Pago quando PAGAMENTO_ACCESS_TOKEN vem', () => {
     expect(
-      createPaymentGateway(configWith('TEST-token'), prisma),
+      createPaymentGateway(configWith('APP_USR-token'), prisma),
     ).toBeInstanceOf(MercadoPagoGateway);
   });
 });

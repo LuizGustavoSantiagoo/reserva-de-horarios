@@ -1,5 +1,5 @@
 import { BadGatewayException, Logger } from '@nestjs/common';
-import { MPBadRequestError, MPServerError } from 'mercadopago';
+import { MPBadRequestError, MPNotFoundError, MPServerError } from 'mercadopago';
 import { MercadoPagoGateway } from './mercado-pago.gateway.js';
 
 const PAYMENT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -235,7 +235,9 @@ describe('MercadoPagoGateway.getPayment', () => {
   it('devolve null quando o provedor diz que o pagamento não existe (404)', async () => {
     const get = vi
       .fn()
-      .mockRejectedValue({ status: 404, message: 'order_not_found' });
+      .mockRejectedValue(
+        new MPNotFoundError({ status: 404, message: 'order_not_found' }),
+      );
     const { gateway } = setup(undefined, get);
 
     await expect(
