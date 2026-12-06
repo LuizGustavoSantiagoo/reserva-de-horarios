@@ -23,7 +23,8 @@ const NOW = new Date('2030-06-02T09:00:00.000Z');
 const TS = NOW.getTime() / 1000;
 // O mesmo do vitest.config.e2e.ts.
 const SECRET = 'segredo-de-teste-e2e';
-const CHARGE_ID = '123456';
+// Id de order da Orders API, alfanumérico como o real (#38).
+const CHARGE_ID = 'ORDTST01M965AFSJ4AWFARCTXER76R5T';
 const REQUEST_ID = 'req-e2e-1';
 // 2030-06-02 é um domingo; 8h e 9h em São Paulo (UTC-3).
 const SUNDAY = '2030-06-02';
@@ -42,16 +43,18 @@ function signed(
   });
 }
 
-// O corpo que o Mercado Pago manda: só o `id` dele é usado, como `providerEventId`.
+// O corpo que o Mercado Pago manda, sem `id` (#38): o `data.id` + `action` é o `providerEventId`.
 function body(type: string) {
   return {
-    id: 98765,
     type,
-    action: `${type}.updated`,
+    action: `${type}.processed`,
     live_mode: false,
     data: { id: CHARGE_ID },
   };
 }
+
+// O `providerEventId` do aviso `order.processed` da cobrança.
+const EVENT_ID = `${CHARGE_ID}:order.processed`;
 
 describe('POST /webhooks/mercadopago (e2e)', () => {
   let app: INestApplication<App>;
@@ -148,12 +151,12 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
   }
 
   /** O aviso autêntico de tipo `order` da cobrança, como o Mercado Pago manda. */
-  function notify(dataId = CHARGE_ID, eventId = 98765) {
+  function notify(dataId = CHARGE_ID, action = 'order.processed') {
     return request(app.getHttpServer())
       .post(`/webhooks/mercadopago?data.id=${dataId}&type=order`)
       .set('x-signature', signed({ dataId }))
       .set('x-request-id', REQUEST_ID)
-      .send({ ...body('order'), id: eventId, data: { id: dataId } });
+      .send({ ...body('order'), action, data: { id: dataId } });
   }
 
   /** O que o provedor responde quando o Pix da compra caiu. */
@@ -213,6 +216,12 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
         expect(getPayment).not.toHaveBeenCalled();
         expect(await snapshot()).toEqual(before);
         expect(await prisma.paymentEvent.count()).toBe(0);
+        // O motivo da recusa vai para o log, senão o 401 some na plataforma (#38).
+        expect(warn).toHaveBeenCalledExactlyOnceWith(
+          expect.stringMatching(
+            /^Aviso recusado: \w+ \(x-request-id req-e2e-1\)\.$/,
+          ),
+        );
       },
     );
   });
@@ -262,7 +271,7 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
       );
       expect(purchase.payment?.events).toEqual([
         expect.objectContaining({
-          providerEventId: '98765',
+          providerEventId: EVENT_ID,
           type: 'order',
           payload: { ...body('order'), data: { id: CHARGE_ID } },
           receivedAt: expect.any(Date) as Date,
@@ -286,6 +295,36 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
           reservedBy: 'maria.silva',
         });
       }
+    });
+    // O aviso como o Mercado Pago manda de verdade (#38): o id da order em maiúsculas
+    // na URL, mas assinado em minúsculas, e o corpo sem `id`.
+    it('o aviso real do Mercado Pago confirma a compra e fica registrado por data.id + action', async () => {
+      getPayment.mockResolvedValue(approved());
+
+      await request(app.getHttpServer())
+        .post(`/webhooks/mercadopago?data.id=${CHARGE_ID}&type=order`)
+        .set('x-signature', signed({ dataId: CHARGE_ID.toLowerCase() }))
+        .set('x-request-id', REQUEST_ID)
+        .send({
+          action: 'order.processed',
+          api_version: 'v1',
+          data: {
+            id: CHARGE_ID,
+            status: 'processed',
+            status_detail: 'accredited',
+          },
+          date_created: '2030-06-02T09:00:00.000Z',
+          live_mode: false,
+          type: 'order',
+          user_id: '3910361836',
+        })
+        .expect(200);
+
+      const purchase = await snapshot();
+      expect(purchase.status).toBe('CONFIRMED');
+      expect(purchase.payment?.events.map((e) => e.providerEventId)).toEqual([
+        `${CHARGE_ID}:order.processed`,
+      ]);
     });
   });
 
@@ -344,10 +383,10 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
           before,
         );
         expect(after.payment?.events.map((e) => e.providerEventId)).toEqual([
-          '98765',
+          EVENT_ID,
         ]);
         expect(warn).toHaveBeenCalledExactlyOnceWith(
-          `Aviso 98765 não confirmou a compra ${purchaseId}: ${motivo}.`,
+          `Aviso ${EVENT_ID} não confirmou a compra ${purchaseId}: ${motivo}.`,
         );
       },
     );
@@ -373,7 +412,7 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
           before,
         );
         expect(warn).toHaveBeenCalledExactlyOnceWith(
-          `Aviso 98765 não confirmou a compra ${purchaseId}: compra não está PENDING.`,
+          `Aviso ${EVENT_ID} não confirmou a compra ${purchaseId}: compra não está PENDING.`,
         );
       },
     );
@@ -391,21 +430,21 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
       );
     });
 
-    it('aviso sem id no corpo → 200 sem consultar o provedor, sem mudar nada, motivo no log', async () => {
+    it('aviso sem action no corpo → 200 sem consultar o provedor, sem mudar nada, motivo no log', async () => {
       const before = await snapshot();
 
       await request(app.getHttpServer())
         .post(`/webhooks/mercadopago?data.id=${CHARGE_ID}&type=order`)
         .set('x-signature', signed())
         .set('x-request-id', REQUEST_ID)
-        .send({ ...body('order'), id: undefined })
+        .send({ ...body('order'), action: undefined })
         .expect(200);
 
       expect(getPayment).not.toHaveBeenCalled();
       expect(await snapshot()).toEqual(before);
       expect(await prisma.paymentEvent.count()).toBe(0);
       expect(warn).toHaveBeenCalledExactlyOnceWith(
-        `Aviso da cobrança ${CHARGE_ID} sem id: ignorado.`,
+        `Aviso da cobrança ${CHARGE_ID} sem action: ignorado.`,
       );
     });
   });
@@ -454,21 +493,24 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
 
       expect(response.body).toEqual({ data: null });
       expect(getPayment).toHaveBeenCalledOnce();
-      expect(await expectConfirmedOnce(['98765'])).toEqual(first);
+      expect(await expectConfirmedOnce([EVENT_ID])).toEqual(first);
       expect(warn).toHaveBeenCalledExactlyOnceWith(
-        `Aviso 98765 repetido: ignorado.`,
+        `Aviso ${EVENT_ID} repetido: ignorado.`,
       );
     });
 
-    it('dois avisos de id diferente do mesmo pagamento em sequência → 200 e 200, uma confirmação e um evento por id', async () => {
+    it('dois avisos de action diferente do mesmo pagamento em sequência → 200 e 200, uma confirmação e um evento por action', async () => {
       getPayment.mockResolvedValue(approved());
 
-      await notify(CHARGE_ID, 1001).expect(200);
+      await notify(CHARGE_ID, 'order.action_required').expect(200);
       const first = await snapshot();
       now = new Date(NOW.getTime() + 60_000);
-      await notify(CHARGE_ID, 1002).expect(200);
+      await notify(CHARGE_ID, 'order.processed').expect(200);
 
-      const after = await expectConfirmedOnce(['1001', '1002']);
+      const after = await expectConfirmedOnce([
+        `${CHARGE_ID}:order.action_required`,
+        EVENT_ID,
+      ]);
       expect({ ...after, payment: { ...after.payment, events: [] } }).toEqual({
         ...first,
         payment: { ...first.payment, events: [] },
@@ -476,15 +518,19 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
     });
 
     it.each([
-      { caso: 'mesmo aviso', eventIds: [98765, 98765], ids: ['98765'] },
       {
-        caso: 'dois avisos de id diferente',
-        eventIds: [1001, 1002],
-        ids: ['1001', '1002'],
+        caso: 'mesmo aviso',
+        actions: ['order.processed', 'order.processed'],
+        ids: [EVENT_ID],
+      },
+      {
+        caso: 'dois avisos de action diferente',
+        actions: ['order.action_required', 'order.processed'],
+        ids: [`${CHARGE_ID}:order.action_required`, EVENT_ID],
       },
     ])(
-      '$caso em Promise.all → todos 200, uma confirmação e um evento por id',
-      async ({ eventIds, ids }) => {
+      '$caso em Promise.all → todos 200, uma confirmação e um evento por action',
+      async ({ actions, ids }) => {
         // O dublê segura a primeira consulta até a segunda chegar: os dois
         // avisos passam da checagem do id antes de algum ser registrado.
         let release!: () => void;
@@ -496,7 +542,7 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
         });
 
         const responses = await Promise.all(
-          eventIds.map((eventId) => notify(CHARGE_ID, eventId)),
+          actions.map((action) => notify(CHARGE_ID, action)),
         );
 
         expect(responses.map((r) => r.status)).toEqual([200, 200]);
@@ -515,7 +561,7 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
       await notify().expect(200);
 
       expect(getPayment).toHaveBeenCalledTimes(2);
-      await expectConfirmedOnce(['98765']);
+      await expectConfirmedOnce([EVENT_ID]);
     });
   });
 });
@@ -599,7 +645,7 @@ describe('Simular pagamento pelo provedor local (e2e)', () => {
     expect(purchase.status).toBe('CONFIRMED');
     expect(purchase.payment).toMatchObject({ status: 'APPROVED', paidAt: NOW });
     expect(purchase.payment?.events.map((e) => e.providerEventId)).toEqual([
-      'simulado-1',
+      `${purchase.payment?.providerChargeId}:order.processed`,
     ]);
   });
 

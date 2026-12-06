@@ -78,7 +78,7 @@ describe('buildSignedNotice', () => {
     eventId: 'evento-1',
   });
 
-  it('monta o aviso de tipo order da cobrança, com id no corpo', () => {
+  it('monta o aviso de tipo order da cobrança, sem id no corpo, como o real', () => {
     expect(notice.url).toBe(
       'http://localhost:4000/webhooks/mercadopago?data.id=fake-abc&type=order',
     );
@@ -87,7 +87,6 @@ describe('buildSignedNotice', () => {
       'x-request-id': 'evento-1',
     });
     expect(JSON.parse(notice.body)).toEqual({
-      id: 'evento-1',
       type: 'order',
       action: 'order.processed',
       live_mode: false,

@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import {
   InvalidWebhookSignatureError,
   WebhookSignatureValidator,
@@ -6,6 +7,16 @@ import {
 
 // Um aviso assinado há mais de 5 minutos é recusado: corta o reaproveitamento de assinatura.
 const TOLERANCE_SECONDS = 300;
+
+const logger = new Logger('WebhookSignature');
+
+/**
+ * O Mercado Pago manda o id alfanumérico da order (ORD…) em maiúsculas, mas o assina em
+ * minúsculas; o validador do SDK não converte (#38). Id numérico não muda.
+ */
+function signedDataId(dataId: string): string {
+  return dataId.toLowerCase();
+}
 
 export interface WebhookSignatureInput {
   /** O `data.id` da query string, como chegou. */
@@ -23,7 +34,7 @@ export function signWebhook({
   ts,
   secret,
 }: WebhookSignatureInput): string {
-  const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
+  const manifest = `id:${signedDataId(dataId)};request-id:${requestId};ts:${ts};`;
   const v1 = createHmac('sha256', secret).update(manifest).digest('hex');
   return `ts=${ts},v1=${v1}`;
 }
@@ -52,14 +63,21 @@ export function isAuthenticWebhook({
     WebhookSignatureValidator.validate({
       xSignature,
       xRequestId,
-      dataId,
+      // A query pode repetir o parâmetro e virar array: o SDK normaliza, só a string é convertida.
+      dataId: typeof dataId === 'string' ? signedDataId(dataId) : dataId,
       secret,
       toleranceSeconds: TOLERANCE_SECONDS,
       now: () => now.getTime(),
     });
     return true;
   } catch (error) {
-    if (error instanceof InvalidWebhookSignatureError) return false;
+    if (error instanceof InvalidWebhookSignatureError) {
+      // Sem este registro, o 401 não aparece no log da plataforma (#38).
+      logger.warn(
+        `Aviso recusado: ${error.reason} (x-request-id ${error.requestId ?? '-'}).`,
+      );
+      return false;
+    }
     throw error;
   }
 }
