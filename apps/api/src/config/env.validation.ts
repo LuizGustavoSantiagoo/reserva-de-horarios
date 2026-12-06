@@ -12,6 +12,8 @@ export interface Env {
   PAGAMENTO_ACCESS_TOKEN?: string;
   /** Segredo que assina os avisos do webhook. Obrigatória com PAGAMENTO_ACCESS_TOKEN (CA16). */
   PAGAMENTO_WEBHOOK_SECRET?: string;
+  /** Só no sandbox: o Mercado Pago aprova sozinho o Pix (pagador APRO). Padrão false (Issue #35). */
+  PAGAMENTO_APROVAR_TESTE: boolean;
 }
 
 // 8 horas: um turno de trabalho no painel.
@@ -44,15 +46,19 @@ function readJwtExpiresIn(config: Record<string, unknown>): number {
   return Number(value);
 }
 
-// Ausente = ligado: é o único caminho de expiração, e produção não precisa configurar nada.
-function readExpiracaoCronAtivo(config: Record<string, unknown>): boolean {
-  const value = config['EXPIRACAO_CRON_ATIVO'];
+// `true` ou `false`; ausente vale o padrão de cada variável.
+function readBoolean(
+  config: Record<string, unknown>,
+  name: keyof Env,
+  fallback: boolean,
+): boolean {
+  const value = config[name];
 
-  if (value === undefined) return true;
+  if (value === undefined) return fallback;
 
   if (value !== 'true' && value !== 'false') {
     throw new Error(
-      'Variável de ambiente inválida: EXPIRACAO_CRON_ATIVO deve ser true ou false',
+      `Variável de ambiente inválida: ${name} deve ser true ou false`,
     );
   }
 
@@ -77,11 +83,17 @@ export function validateEnv(config: Record<string, unknown>): Env {
     CORS_ORIGIN: requireVariable(config, 'CORS_ORIGIN'),
     JWT_SECRET: requireVariable(config, 'JWT_SECRET'),
     JWT_EXPIRES_IN: readJwtExpiresIn(config),
-    EXPIRACAO_CRON_ATIVO: readExpiracaoCronAtivo(config),
+    // Ausente = ligado: é o único caminho de expiração, e produção não precisa configurar nada.
+    EXPIRACAO_CRON_ATIVO: readBoolean(config, 'EXPIRACAO_CRON_ATIVO', true),
     PAGAMENTO_ACCESS_TOKEN: accessToken,
     // Com o provedor real, sem segredo nenhum aviso seria autêntico: melhor não subir.
     PAGAMENTO_WEBHOOK_SECRET: accessToken
       ? requireVariable(config, 'PAGAMENTO_WEBHOOK_SECRET')
       : readOptional(config, 'PAGAMENTO_WEBHOOK_SECRET'),
+    PAGAMENTO_APROVAR_TESTE: readBoolean(
+      config,
+      'PAGAMENTO_APROVAR_TESTE',
+      false,
+    ),
   };
 }

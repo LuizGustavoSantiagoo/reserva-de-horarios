@@ -150,10 +150,10 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
   /** O aviso autêntico de tipo `payment` da cobrança, como o Mercado Pago manda. */
   function notify(dataId = CHARGE_ID, eventId = 98765) {
     return request(app.getHttpServer())
-      .post(`/webhooks/mercadopago?data.id=${dataId}&type=payment`)
+      .post(`/webhooks/mercadopago?data.id=${dataId}&type=order`)
       .set('x-signature', signed({ dataId }))
       .set('x-request-id', REQUEST_ID)
-      .send({ ...body('payment'), id: eventId, data: { id: dataId } });
+      .send({ ...body('order'), id: eventId, data: { id: dataId } });
   }
 
   /** O que o provedor responde quando o Pix da compra caiu. */
@@ -194,13 +194,13 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
       '$caso → 401 no formato único, sem consultar o provedor e sem mudar nada',
       async ({ xSignature, dataId }) => {
         const before = await snapshot();
-        const path = `/webhooks/mercadopago?data.id=${dataId}&type=payment`;
+        const path = `/webhooks/mercadopago?data.id=${dataId}&type=order`;
 
         const req = request(app.getHttpServer())
           .post(path)
           .set('x-request-id', REQUEST_ID);
         if (xSignature) req.set('x-signature', xSignature);
-        const response = await req.send(body('payment')).expect(401);
+        const response = await req.send(body('order')).expect(401);
 
         expect(
           withoutTimestamp(response.body as Record<string, unknown>),
@@ -217,21 +217,25 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
     );
   });
 
-  it('CA6: aviso autêntico de tipo merchant_order → 200, sem consultar o provedor e sem mudar nada', async () => {
-    const before = await snapshot();
+  // A cobrança é uma order (Orders API, Issue #35): o aviso de `payment` não é dela.
+  it.each(['merchant_order', 'payment'])(
+    'CA6: aviso autêntico de tipo %s → 200, sem consultar o provedor e sem mudar nada',
+    async (type) => {
+      const before = await snapshot();
 
-    const response = await request(app.getHttpServer())
-      .post(`/webhooks/mercadopago?data.id=${CHARGE_ID}&type=merchant_order`)
-      .set('x-signature', signed())
-      .set('x-request-id', REQUEST_ID)
-      .send(body('merchant_order'))
-      .expect(200);
+      const response = await request(app.getHttpServer())
+        .post(`/webhooks/mercadopago?data.id=${CHARGE_ID}&type=${type}`)
+        .set('x-signature', signed())
+        .set('x-request-id', REQUEST_ID)
+        .send(body(type))
+        .expect(200);
 
-    expect(response.body).toEqual({ data: null });
-    expect(getPayment).not.toHaveBeenCalled();
-    expect(await snapshot()).toEqual(before);
-    expect(await prisma.paymentEvent.count()).toBe(0);
-  });
+      expect(response.body).toEqual({ data: null });
+      expect(getPayment).not.toHaveBeenCalled();
+      expect(await snapshot()).toEqual(before);
+      expect(await prisma.paymentEvent.count()).toBe(0);
+    },
+  );
   describe('CA1: aviso de pagamento aprovado', () => {
     it('confirma a compra, as reservas e o pagamento, registra o aviso e a grade mostra Reservado', async () => {
       getPayment.mockResolvedValue(approved());
@@ -259,8 +263,8 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
       expect(purchase.payment?.events).toEqual([
         expect.objectContaining({
           providerEventId: '98765',
-          type: 'payment',
-          payload: { ...body('payment'), data: { id: CHARGE_ID } },
+          type: 'order',
+          payload: { ...body('order'), data: { id: CHARGE_ID } },
           receivedAt: expect.any(Date) as Date,
         }),
       ]);
@@ -391,10 +395,10 @@ describe('POST /webhooks/mercadopago (e2e)', () => {
       const before = await snapshot();
 
       await request(app.getHttpServer())
-        .post(`/webhooks/mercadopago?data.id=${CHARGE_ID}&type=payment`)
+        .post(`/webhooks/mercadopago?data.id=${CHARGE_ID}&type=order`)
         .set('x-signature', signed())
         .set('x-request-id', REQUEST_ID)
-        .send({ ...body('payment'), id: undefined })
+        .send({ ...body('order'), id: undefined })
         .expect(200);
 
       expect(getPayment).not.toHaveBeenCalled();

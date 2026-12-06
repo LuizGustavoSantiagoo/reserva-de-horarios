@@ -31,7 +31,7 @@ export class WebhooksController {
   @ApiResponse({
     status: 200,
     description:
-      'Aviso autêntico recebido, com `data` nulo. Se a consulta ao provedor diz pagamento aprovado da compra, ela é confirmada; qualquer outra resposta, cobrança desconhecida ou tipo diferente de `payment` (ex.: `merchant_order`) não muda a compra',
+      'Aviso autêntico recebido, com `data` nulo. Se a consulta ao provedor diz pagamento aprovado da compra, ela é confirmada; qualquer outra resposta, cobrança desconhecida ou tipo diferente de `order` (ex.: `payment`, `merchant_order`) não muda a compra',
   })
   @ApiResponse({
     status: 401,

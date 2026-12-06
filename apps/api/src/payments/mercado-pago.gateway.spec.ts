@@ -2,11 +2,9 @@ import { BadGatewayException, Logger } from '@nestjs/common';
 import { MPBadRequestError, MPServerError } from 'mercadopago';
 import { MercadoPagoGateway } from './mercado-pago.gateway.js';
 
-// A validade do gateway é 30 min a partir do relógio; os 15 min do sistema ficam no Payment.
-const NOW = new Date('2030-06-02T09:00:00.000Z');
-const clock = { now: () => NOW };
 const PAYMENT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const PURCHASE_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const ORDER_ID = 'ORDTST01M96162Q3R0EGBS1ZW4APW5FH';
 
 const input = {
   idempotencyKey: PAYMENT_ID,
@@ -15,22 +13,34 @@ const input = {
   externalReference: PURCHASE_ID,
 };
 
+// Formato real do POST /v1/orders com Pix (Issue #35).
 const pixResponse = {
-  id: 123456789,
-  status: 'pending',
-  point_of_interaction: {
-    transaction_data: {
-      qr_code: '00020126copiaecola',
-      qr_code_base64: 'iVBORw0KGgo=',
-    },
+  id: ORDER_ID,
+  status: 'action_required',
+  status_detail: 'waiting_transfer',
+  transactions: {
+    payments: [
+      {
+        payment_method: {
+          id: 'pix',
+          type: 'bank_transfer',
+          qr_code: '00020126copiaecola',
+          qr_code_base64: 'iVBORw0KGgo=',
+        },
+      },
+    ],
   },
 };
 
-function setup(create = vi.fn().mockResolvedValue(pixResponse), get = vi.fn()) {
+function setup(
+  create = vi.fn().mockResolvedValue(pixResponse),
+  get = vi.fn(),
+  approveInSandbox = false,
+) {
   return {
     create,
     get,
-    gateway: new MercadoPagoGateway({ create, get }, clock),
+    gateway: new MercadoPagoGateway({ create, get }, approveInSandbox),
   };
 }
 
@@ -40,41 +50,63 @@ describe('MercadoPagoGateway.createPixCharge', () => {
     .mockImplementation(() => {});
   beforeEach(() => logError.mockClear());
 
-  it('manda a cobrança Pix em reais, com a referência, a validade e a chave de idempotência', async () => {
+  it('cria a order Pix em reais, com a referência, a validade de 30 min e a chave de idempotência', async () => {
     const { create, gateway } = setup();
 
     await gateway.createPixCharge(input);
 
     expect(create).toHaveBeenCalledWith({
-      body: expect.objectContaining({
-        transaction_amount: 19.99,
-        payment_method_id: 'pix',
-        payer: { email: 'joao@exemplo.com' },
+      body: {
+        type: 'online',
+        processing_mode: 'automatic',
+        total_amount: '19.99',
         external_reference: PURCHASE_ID,
-        date_of_expiration: '2030-06-02T09:30:00.000Z',
-      }),
+        payer: { email: 'joao@exemplo.com' },
+        transactions: {
+          payments: [
+            {
+              amount: '19.99',
+              expiration_time: 'PT30M',
+              payment_method: { id: 'pix', type: 'bank_transfer' },
+            },
+          ],
+        },
+      },
       requestOptions: { idempotencyKey: PAYMENT_ID },
     });
   });
 
+  it('com a aprovação de teste ligada, manda payer.first_name APRO (sandbox aprova sozinho)', async () => {
+    const { create, gateway } = setup(undefined, undefined, true);
+
+    await gateway.createPixCharge(input);
+
+    expect(create.mock.calls[0][0].body.payer).toEqual({
+      email: 'joao@exemplo.com',
+      first_name: 'APRO',
+    });
+  });
+
   it.each([
-    [8000, 80],
-    [1, 0.01],
-    [10, 0.1],
-    [12345, 123.45],
-  ])('converte %i centavos em %d reais', async (amountCents, reais) => {
+    [8000, '80.00'],
+    [1, '0.01'],
+    [10, '0.10'],
+    [12345, '123.45'],
+  ])('converte %i centavos em %s reais', async (amountCents, reais) => {
     const { create, gateway } = setup();
 
     await gateway.createPixCharge({ ...input, amountCents });
 
-    expect(create.mock.calls[0][0].body.transaction_amount).toBe(reais);
+    const { body } = create.mock.calls[0][0];
+    expect(body.total_amount).toBe(reais);
+    expect(body.transactions.payments[0].amount).toBe(reais);
   });
 
-  it('devolve o id da cobrança, o copia e cola e o QR em base64', async () => {
+  it('devolve o id da order, o copia e cola e o QR em base64', async () => {
     const { gateway } = setup();
 
     await expect(gateway.createPixCharge(input)).resolves.toEqual({
-      providerChargeId: '123456789',
+      providerChargeId: ORDER_ID,
       pixQrCode: '00020126copiaecola',
       pixQrCodeBase64: 'iVBORw0KGgo=',
     });
@@ -112,7 +144,7 @@ describe('MercadoPagoGateway.createPixCharge', () => {
   });
 
   it('lança BadGatewayException quando a resposta não traz o Pix', async () => {
-    const { gateway } = setup(vi.fn().mockResolvedValue({ id: 123456789 }));
+    const { gateway } = setup(vi.fn().mockResolvedValue({ id: ORDER_ID }));
 
     await expect(gateway.createPixCharge(input)).rejects.toBeInstanceOf(
       BadGatewayException,
@@ -122,9 +154,9 @@ describe('MercadoPagoGateway.createPixCharge', () => {
   it('registra status e status_detail da resposta sem Pix', async () => {
     const { gateway } = setup(
       vi.fn().mockResolvedValue({
-        id: 123456789,
-        status: 'rejected',
-        status_detail: 'cc_rejected_other_reason',
+        id: ORDER_ID,
+        status: 'failed',
+        status_detail: 'failed',
       }),
     );
 
@@ -133,8 +165,8 @@ describe('MercadoPagoGateway.createPixCharge', () => {
     );
 
     const logged = JSON.stringify(logError.mock.calls);
-    expect(logged).toContain('rejected');
-    expect(logged).toContain('cc_rejected_other_reason');
+    expect(logged).toContain('status=failed');
+    expect(logged).toContain('status_detail=failed');
   });
 });
 
@@ -144,34 +176,57 @@ describe('MercadoPagoGateway.getPayment', () => {
     .mockImplementation(() => {});
   beforeEach(() => logError.mockClear());
 
-  it('consulta pelo id e devolve status, referência e o valor em centavos arredondados', async () => {
+  it('consulta a order e devolve approved quando ela está processed/accredited, com o valor em centavos', async () => {
     const get = vi.fn().mockResolvedValue({
-      id: 123456789,
-      status: 'approved',
+      id: ORDER_ID,
+      status: 'processed',
+      status_detail: 'accredited',
       external_reference: PURCHASE_ID,
-      transaction_amount: 19.99,
+      total_amount: '19.99',
     });
     const { gateway } = setup(undefined, get);
 
-    await expect(gateway.getPayment('123456789')).resolves.toEqual({
-      id: '123456789',
+    await expect(gateway.getPayment(ORDER_ID)).resolves.toEqual({
+      id: ORDER_ID,
       status: 'approved',
       externalReference: PURCHASE_ID,
       amountCents: 1999,
     });
-    expect(get).toHaveBeenCalledWith({ id: '123456789' });
+    expect(get).toHaveBeenCalledWith({ id: ORDER_ID });
   });
+
+  it.each([
+    ['action_required', 'waiting_transfer'],
+    ['processed', 'in_review'],
+    ['expired', 'expired'],
+  ])(
+    'order %s/%s não é approved: devolve o status da order',
+    async (status, status_detail) => {
+      const get = vi.fn().mockResolvedValue({
+        id: ORDER_ID,
+        status,
+        status_detail,
+        external_reference: PURCHASE_ID,
+        total_amount: '80.00',
+      });
+      const { gateway } = setup(undefined, get);
+
+      await expect(gateway.getPayment(ORDER_ID)).resolves.toMatchObject({
+        status,
+        amountCents: 8000,
+      });
+    },
+  );
 
   it('sem external_reference devolve externalReference null', async () => {
     const get = vi.fn().mockResolvedValue({
-      id: 123456789,
-      status: 'pending',
-      transaction_amount: 80,
+      id: ORDER_ID,
+      status: 'action_required',
+      total_amount: '80.00',
     });
     const { gateway } = setup(undefined, get);
 
-    await expect(gateway.getPayment('123456789')).resolves.toMatchObject({
-      status: 'pending',
+    await expect(gateway.getPayment(ORDER_ID)).resolves.toMatchObject({
       externalReference: null,
       amountCents: 8000,
     });
@@ -180,10 +235,12 @@ describe('MercadoPagoGateway.getPayment', () => {
   it('devolve null quando o provedor diz que o pagamento não existe (404)', async () => {
     const get = vi
       .fn()
-      .mockRejectedValue({ status: 404, message: 'Payment not found' });
+      .mockRejectedValue({ status: 404, message: 'order_not_found' });
     const { gateway } = setup(undefined, get);
 
-    await expect(gateway.getPayment('999')).resolves.toBeNull();
+    await expect(
+      gateway.getPayment('ORDTST01AAAAAAAAAAAAAAAAAAAAAA'),
+    ).resolves.toBeNull();
   });
 
   it.each([
@@ -194,7 +251,7 @@ describe('MercadoPagoGateway.getPayment', () => {
     async (_caso, failure) => {
       const { gateway } = setup(undefined, vi.fn().mockRejectedValue(failure));
 
-      const lookup = gateway.getPayment('123456789');
+      const lookup = gateway.getPayment(ORDER_ID);
 
       await expect(lookup).rejects.toBeInstanceOf(BadGatewayException);
       // Texto literal, não a constante: mudar o texto no código tem que quebrar aqui.
@@ -216,7 +273,7 @@ describe('MercadoPagoGateway.getPayment', () => {
     );
     const { gateway } = setup(undefined, vi.fn().mockRejectedValue(sdkError));
 
-    await expect(gateway.getPayment('123456789')).rejects.toBeInstanceOf(
+    await expect(gateway.getPayment(ORDER_ID)).rejects.toBeInstanceOf(
       BadGatewayException,
     );
 

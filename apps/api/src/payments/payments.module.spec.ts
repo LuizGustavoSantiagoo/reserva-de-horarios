@@ -1,5 +1,4 @@
 import type { ConfigService } from '@nestjs/config';
-import { systemClock } from '../common/clock.js';
 import type { Env } from '../config/env.validation.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import { FakePaymentGateway } from './fake-payment.gateway.js';
@@ -17,14 +16,14 @@ const prisma = {} as PrismaService;
 
 describe('createPaymentGateway (CA14)', () => {
   it('usa o provedor local quando PAGAMENTO_ACCESS_TOKEN não vem', () => {
-    expect(
-      createPaymentGateway(configWith(undefined), systemClock, prisma),
-    ).toBeInstanceOf(FakePaymentGateway);
+    expect(createPaymentGateway(configWith(undefined), prisma)).toBeInstanceOf(
+      FakePaymentGateway,
+    );
   });
 
   it('usa o Mercado Pago quando PAGAMENTO_ACCESS_TOKEN vem', () => {
     expect(
-      createPaymentGateway(configWith('TEST-token'), systemClock, prisma),
+      createPaymentGateway(configWith('TEST-token'), prisma),
     ).toBeInstanceOf(MercadoPagoGateway);
   });
 });

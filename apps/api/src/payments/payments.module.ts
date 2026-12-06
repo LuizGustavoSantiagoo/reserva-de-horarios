@@ -1,8 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { MercadoPagoConfig, Payment } from 'mercadopago';
-import { CLOCK, clockProvider } from '../common/clock.js';
-import type { Clock } from '../common/clock.js';
+import { MercadoPagoConfig, Order } from 'mercadopago';
+import { clockProvider } from '../common/clock.js';
 import type { Env } from '../config/env.validation.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { FakePaymentGateway } from './fake-payment.gateway.js';
@@ -17,7 +16,6 @@ const GATEWAY_TIMEOUT_MS = 5000;
 /** Sem PAGAMENTO_ACCESS_TOKEN, entra o provedor local (RN20): testes e CI não usam rede. */
 export function createPaymentGateway(
   config: ConfigService<Env, true>,
-  clock: Clock,
   prisma: PrismaService,
 ): PaymentGateway {
   const accessToken = config.get('PAGAMENTO_ACCESS_TOKEN', { infer: true });
@@ -27,7 +25,10 @@ export function createPaymentGateway(
     accessToken,
     options: { timeout: GATEWAY_TIMEOUT_MS },
   });
-  return new MercadoPagoGateway(new Payment(client), clock);
+  return new MercadoPagoGateway(
+    new Order(client),
+    config.get('PAGAMENTO_APROVAR_TESTE', { infer: true }),
+  );
 }
 
 @Module({
@@ -35,7 +36,7 @@ export function createPaymentGateway(
     clockProvider,
     {
       provide: PAYMENT_GATEWAY,
-      inject: [ConfigService, CLOCK, PrismaService],
+      inject: [ConfigService, PrismaService],
       useFactory: createPaymentGateway,
     },
     PaymentsService,

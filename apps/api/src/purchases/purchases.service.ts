@@ -284,7 +284,7 @@ export class PurchasesService {
 
   /**
    * O aviso de pagamento (US03), na ordem do plano: assinatura (401) antes de
-   * tudo; tipo diferente de `payment` e cobrança não gravada → nada; consulta ao
+   * tudo; tipo diferente de `order` (a cobrança é uma order da Orders API, Issue #35) e cobrança não gravada → nada; consulta ao
    * provedor (502 se falhar, sem registrar); e numa transação o registro do
    * aviso e, se o provedor confirma, a confirmação da compra (CA1, CA3, CA5).
    */
@@ -294,7 +294,7 @@ export class PurchasesService {
     ...signature
   }: PaymentNotice): Promise<void> {
     this.payments.verifyWebhook(signature);
-    if (type !== 'payment') return;
+    if (type !== 'order') return;
     const chargeId = signature.dataId as string; // a assinatura passou, então veio
     const eventId = body.id;
     if (typeof eventId !== 'string' && typeof eventId !== 'number') {
