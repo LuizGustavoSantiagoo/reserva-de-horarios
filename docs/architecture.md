@@ -1,7 +1,7 @@
 # 🛠️ Architecture / Software Design Document
 
 **Projeto:** Reserva de Horários em Quadras de Areia
-**Versão:** 1.17.0
+**Versão:** 1.18.0
 **Última atualização:** 2026-12-06
 
 > 🤖 **O `prd.md` responde _o quê_ o produto faz. Este responde _onde as coisas
@@ -221,8 +221,10 @@ repassam o comando a cada app com `npm --prefix`.
       **antes de qualquer mudança de estado**: a assinatura do cabeçalho
       `x-signature` (`ts` e `v1`) é conferida pelo `WebhookSignatureValidator` do
       SDK — HMAC-SHA256 do manifesto `id:[data.id];request-id:[x-request-id];ts:[ts];`
-      com `PAGAMENTO_WEBHOOK_SECRET`, `data.id` lido da **query string**, comparação
-      em tempo constante e tolerância de `ts`. Falhou, responde 401 e nada muda. A
+      com `PAGAMENTO_WEBHOOK_SECRET`, `data.id` lido da **query string** e passado
+      **em minúsculas** (o Mercado Pago manda o id `ORD…` em maiúsculas, mas o assina
+      em minúsculas; o SDK não converte), comparação em tempo constante e tolerância
+      de `ts`. Falhou, responde 401, nada muda e o motivo vai para o log. A
       notificação não traz status: passada a assinatura, a API **consulta o
       pagamento** no gateway e usa a resposta dele (`status`, valor,
       `external_reference`) como verdade. O aviso que conta é o do tópico **`order`**
@@ -238,8 +240,9 @@ repassam o comando a cada app com `npm --prefix`.
       `PaymentEvent`; o `FakePaymentGateway` lê `Payment.simulatedPaidAt` (marca gravada
       só pelo comando `npm run pix:pagar`) para responder aprovado.
     - **Idempotência:** todo aviso é gravado em `PaymentEvent` com
-      `providerEventId` único; aviso repetido é reconhecido e não muda nada duas
-      vezes. `Payment.providerChargeId` também é único.
+      `providerEventId` único — `<data.id>:<action>` (ex.: `ORD…:order.processed`),
+      porque o aviso `order` não traz `id` no corpo; aviso repetido é reconhecido e
+      não muda nada duas vezes. `Payment.providerChargeId` também é único.
     - Pagamento confirmado é **imutável** (RN11): nenhum endpoint altera valor nem
       apaga `Payment` ou `PaymentEvent`.
 11. **Segredos e configuração (ID17).** Toda variável de ambiente é lida pelo
@@ -600,6 +603,7 @@ Restrições que o diagrama não desenha, mas o schema declara:
 | 2026-11-29 | 1.15.0 | Spec da US03 (#4): cópia temporária do código de cancelamento até a primeira entrega à tela (§2.1, item 8, e glossário §5.1); `PAGAMENTO_WEBHOOK_SECRET` obrigatória quando há `PAGAMENTO_ACCESS_TOKEN` (item 11) |
 | 2026-11-29 | 1.16.0 | Fechamento da US03 (#4): webhook em `purchases/` e método único `confirmPaid` (§2.1, item 10); exceção do webhook sem DTO (item 2); comando `pix:pagar` como exceção de leitura do `.env` (item 11); limite `conferir` no `ThrottlerModule` do `AppModule` (item 7); `Payment.simulatedPaidAt`, `APPROVED` e `Purchase.cancelCodePending` no glossário (§5.1); espera e confirmação em `features/reserva/` (§3); rotas novas no Mapa de Domínios (§6) |
 | 2026-12-06 | 1.17.0 | Bug #35: adapter do Mercado Pago na **Orders API** (`/v1/orders`), porque a credencial de teste `APP_USR-` é recusada pela API de Pagamentos; aviso do tópico `order`; variável `PAGAMENTO_APROVAR_TESTE` (item 11) |
+| 2026-12-06 | 1.18.0 | Bug #38: assinatura do aviso `order` com o `data.id` em minúsculas; `providerEventId` = `data.id` + `action` (o aviso `order` não tem `id` no corpo); motivo do 401 no log |
 
 ---
 

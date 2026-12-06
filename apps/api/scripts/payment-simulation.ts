@@ -58,7 +58,7 @@ export function buildSignedNotice({
   secret: string;
   port: string;
   now: Date;
-  /** Único por execução: aviso sem `id`, ou com `id` repetido, é ignorado. */
+  /** O `x-request-id` do aviso: único por execução. */
   eventId: string;
 }) {
   const ts = Math.floor(now.getTime() / 1000);
@@ -75,7 +75,6 @@ export function buildSignedNotice({
       }),
     },
     body: JSON.stringify({
-      id: eventId,
       type: 'order',
       action: 'order.processed',
       live_mode: false,

@@ -296,13 +296,15 @@ export class PurchasesService {
     this.payments.verifyWebhook(signature);
     if (type !== 'order') return;
     const chargeId = signature.dataId as string; // a assinatura passou, então veio
-    const eventId = body.id;
-    if (typeof eventId !== 'string' && typeof eventId !== 'number') {
-      this.logger.warn(`Aviso da cobrança ${chargeId} sem id: ignorado.`);
+    // O aviso `order` não traz `id` no corpo (#38): a order e a ação identificam o aviso.
+    const action = body.action;
+    if (typeof action !== 'string') {
+      this.logger.warn(`Aviso da cobrança ${chargeId} sem action: ignorado.`);
       return;
     }
+    const eventId = `${chargeId}:${action}`;
     // Só o aviso cuja consulta deu certo é registrado: o que levou 502 volta a ser processado.
-    if (await this.payments.isEventRecorded(this.prisma, String(eventId))) {
+    if (await this.payments.isEventRecorded(this.prisma, eventId)) {
       this.logger.warn(`Aviso ${eventId} repetido: ignorado.`);
       return;
     }
@@ -320,7 +322,7 @@ export class PurchasesService {
 
     const confirmed = await this.prisma.$transaction(async (tx) => {
       await this.payments.recordEvent(tx, payment.id, {
-        providerEventId: String(eventId),
+        providerEventId: eventId,
         type,
         payload: body as Prisma.InputJsonValue,
       });

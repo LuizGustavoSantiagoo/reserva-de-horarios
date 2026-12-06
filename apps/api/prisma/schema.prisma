@@ -121,7 +121,7 @@ model Payment {
 model PaymentEvent {
   id              String   @id @default(uuid()) @db.Uuid
   paymentId       String   @db.Uuid
-  // O `id` do corpo do aviso: aviso repetido é reconhecido por ele.
+  // `<data.id>:<action>` do aviso (o aviso `order` não tem `id`, #38): o repetido é reconhecido por ele.
   providerEventId String   @unique
   type            String
   payload         Json

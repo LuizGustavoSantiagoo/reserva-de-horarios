@@ -143,7 +143,11 @@ describe('GET /purchases/:id, POST /purchases/:id/cancel-code e POST /purchases/
         }),
       )
       .set('x-request-id', REQUEST_ID)
-      .send({ id: 98765, type: 'order', data: { id: CHARGE_ID } });
+      .send({
+        type: 'order',
+        action: 'order.processed',
+        data: { id: CHARGE_ID },
+      });
   }
 
   /** Confirma a compra pelo caminho real: aviso assinado e o provedor dizendo aprovado. */
